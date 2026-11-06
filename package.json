@@ -1,0 +1,16 @@
+{
+  "name": "skillconnect-platform",
+  "version": "1.0.0",
+  "description": "SkillConnect – Advanced Authentication, RBAC & Role Management Application",
+  "scripts": {
+    "start:backend": "cd backend && npm start",
+    "dev:backend": "cd backend && npm run dev",
+    "dev:frontend": "cd frontend && npm run dev",
+    "build:frontend": "cd frontend && npm run build",
+    "seed": "cd backend && npm run seed",
+    "test:auth": "node run-tests.cjs"
+  },
+  "keywords": ["skillconnect", "mern", "auth", "rbac"],
+  "author": "SkillConnect Team",
+  "license": "ISC"
+}

@@ -1,0 +1,25 @@
+const mongoose = require('mongoose');
+
+const favoriteSchema = new mongoose.Schema(
+  {
+    customer: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true
+    },
+    provider: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true
+    },
+    notes: {
+      type: String,
+      default: ''
+    }
+  },
+  { timestamps: true }
+);
+
+favoriteSchema.index({ customer: 1, provider: 1 }, { unique: true });
+
+module.exports = mongoose.model('Favorite', favoriteSchema);
