@@ -16,3 +16,5 @@ backend/secure_storage/*
 .DS_Store
 *.log
 
+
+.vercel

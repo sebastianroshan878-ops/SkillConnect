@@ -191,11 +191,14 @@ app.use(errorHandler);
 const PORT = process.env.PORT || 5000;
 
 let server = null;
-if (require.main === module) {
+if (require.main === module || !process.env.VERCEL) {
   server = app.listen(PORT, () => {
     console.log(`[SkillConnect Server] Running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
   });
 }
 
-module.exports = { app, server };
+// Export Express application for Vercel Services & local server instances
+module.exports = app;
+module.exports.app = app;
+module.exports.server = server;
 
