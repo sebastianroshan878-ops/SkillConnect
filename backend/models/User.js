@@ -10,6 +10,16 @@ const userSchema = new mongoose.Schema(
       trim: true,
       maxlength: [100, 'Name cannot exceed 100 characters']
     },
+    username: {
+      type: String,
+      unique: true,
+      sparse: true,
+      lowercase: true,
+      trim: true,
+      minlength: [2, 'Username must be at least 2 characters'],
+      maxlength: [30, 'Username cannot exceed 30 characters'],
+      match: [/^[a-zA-Z0-9_.-]+$/, 'Username can only contain alphanumeric characters, dots, dashes, and underscores']
+    },
     email: {
       type: String,
       required: [true, 'Please provide an email address'],
@@ -17,13 +27,23 @@ const userSchema = new mongoose.Schema(
       lowercase: true,
       trim: true,
       match: [
-        /^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,3})+$/,
+        /^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,})+$/,
         'Please provide a valid email address'
       ]
     },
+    googleId: {
+      type: String,
+      default: ''
+    },
+    isEmailVerified: {
+      type: Boolean,
+      default: true
+    },
     password: {
       type: String,
-      required: [true, 'Please provide a password'],
+      required: function () {
+        return !this.googleId;
+      },
       minlength: [6, 'Password must be at least 6 characters'],
       select: false
     },
@@ -34,6 +54,11 @@ const userSchema = new mongoose.Schema(
         message: 'Role must be customer, provider, or admin'
       },
       default: 'customer'
+    },
+    profileType: {
+      type: String,
+      enum: ['Individual', 'Institution'],
+      default: 'Individual'
     },
     phone: {
       type: String,
@@ -49,12 +74,72 @@ const userSchema = new mongoose.Schema(
       city: { type: String, default: '' },
       district: { type: String, default: '' },
       state: { type: String, default: '' },
-      postalCode: { type: String, default: '' }
+      postalCode: { type: String, default: '' },
+      country: { type: String, default: 'India' }
+    },
+    location: {
+      type: {
+        type: String,
+        enum: ['Point'],
+        default: 'Point'
+      },
+      coordinates: {
+        type: [Number], // [longitude, latitude]
+        default: [75.6027, 11.9866] // Default Ulikkal, Kannur, Kerala coordinates
+      }
+    },
+    privacySettings: {
+      hideExactAddress: { type: Boolean, default: true },
+      showPhoneToClients: { type: Boolean, default: false },
+      showEmailToClients: { type: Boolean, default: false },
+      allowLocationDiscovery: { type: Boolean, default: true },
+      dataProcessingConsent: { type: Boolean, default: true }
     },
     status: {
       type: String,
       enum: ['active', 'suspended', 'deactivated'],
       default: 'active'
+    },
+    suspensionReason: {
+      type: String,
+      default: ''
+    },
+    suspendedAt: {
+      type: Date
+    },
+    suspendedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User'
+    },
+    isBanned: {
+      type: Boolean,
+      default: false
+    },
+    banReason: {
+      type: String,
+      default: ''
+    },
+    bannedAt: {
+      type: Date
+    },
+    bannedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User'
+    },
+    mustChangePassword: {
+      type: Boolean,
+      default: false
+    },
+    failedLoginAttempts: {
+      type: Number,
+      default: 0
+    },
+    lockUntil: {
+      type: Date
+    },
+    tokenVersion: {
+      type: Number,
+      default: 0
     },
     lastLogin: {
       type: Date
@@ -64,6 +149,24 @@ const userSchema = new mongoose.Schema(
     },
     resetPasswordExpires: {
       type: Date
+    },
+    preferredLanguage: {
+      type: String,
+      enum: ['en', 'ml', 'hi'],
+      default: 'en'
+    },
+    resume: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Document'
+    },
+    verificationBadges: {
+      emailVerified: { type: Boolean, default: true },
+      phoneVerified: { type: Boolean, default: false },
+      identityVerified: { type: Boolean, default: false }
+    },
+    isDemo: {
+      type: Boolean,
+      default: false
     }
   },
   {
@@ -73,10 +176,11 @@ const userSchema = new mongoose.Schema(
 
 // Indexes
 userSchema.index({ role: 1, status: 1 });
+userSchema.index({ location: '2dsphere' });
 
 // Encrypt password using bcrypt before save
 userSchema.pre('save', async function (next) {
-  if (!this.isModified('password')) {
+  if (!this.isModified('password') || !this.password) {
     return next();
   }
   const salt = await bcrypt.genSalt(10);
@@ -86,6 +190,7 @@ userSchema.pre('save', async function (next) {
 
 // Compare password
 userSchema.methods.matchPassword = async function (enteredPassword) {
+  if (!this.password) return false;
   return await bcrypt.compare(enteredPassword, this.password);
 };
 
@@ -96,9 +201,10 @@ userSchema.methods.getSignedJwtToken = function () {
       id: this._id,
       role: this.role,
       email: this.email,
+      username: this.username || '',
       name: this.name
     },
-    process.env.JWT_SECRET || 'skillconnect_secret_key',
+    process.env.JWT_SECRET || 'skillconnect_super_secure_jwt_secret_key_2026_x89q2',
     {
       expiresIn: process.env.JWT_EXPIRES_IN || '7d'
     }

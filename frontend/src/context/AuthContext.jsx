@@ -4,10 +4,12 @@ const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
-  const [token, setToken] = useState(localStorage.getItem('skillconnect_token') || null);
+  const [token, setToken] = useState(() => {
+    return localStorage.getItem('skillconnect_token') || sessionStorage.getItem('skillconnect_token') || null;
+  });
   const [loading, setLoading] = useState(true);
 
-  // Authenticate user with token from DB
+  // Authenticate user with token
   const loadUser = async (authToken) => {
     if (!authToken) {
       setUser(null);
@@ -28,12 +30,14 @@ export const AuthProvider = ({ children }) => {
       } else {
         // Token invalid or expired
         localStorage.removeItem('skillconnect_token');
+        sessionStorage.removeItem('skillconnect_token');
         setToken(null);
         setUser(null);
       }
     } catch (err) {
       console.error('Failed to load user session:', err);
       localStorage.removeItem('skillconnect_token');
+      sessionStorage.removeItem('skillconnect_token');
       setToken(null);
       setUser(null);
     } finally {
@@ -45,83 +49,121 @@ export const AuthProvider = ({ children }) => {
     loadUser(token);
   }, [token]);
 
-  // Unified login for Customer & Service Provider
-  const login = async (email, password, expectedRole) => {
+  // Unified login for Customer & Service Provider (Email OR Username)
+  const login = async (identifier, password, expectedRole = null, rememberMe = true) => {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password, expectedRole })
+      body: JSON.stringify({ identifier, password, expectedRole })
     });
     const data = await res.json();
 
     if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Login failed');
+      throw new Error(data.message || 'Login failed. Please check your credentials.');
     }
 
-    localStorage.setItem('skillconnect_token', data.token);
+    if (rememberMe) {
+      localStorage.setItem('skillconnect_token', data.token);
+      sessionStorage.removeItem('skillconnect_token');
+    } else {
+      sessionStorage.setItem('skillconnect_token', data.token);
+      localStorage.removeItem('skillconnect_token');
+    }
+
     setToken(data.token);
     setUser(data.user);
-    return data.user;
+    return data;
   };
 
-  // Dedicated Administrator Login
-  const adminLogin = async (email, password) => {
+  // Dedicated Administrator Login (Email OR Username)
+  const adminLogin = async (identifier, password, rememberMe = true) => {
     const res = await fetch('/api/auth/admin/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password })
+      body: JSON.stringify({ identifier, password })
     });
     const data = await res.json();
 
     if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Administrator authentication failed');
+      throw new Error(data.message || 'Administrator authentication failed.');
+    }
+
+    if (rememberMe) {
+      localStorage.setItem('skillconnect_token', data.token);
+      sessionStorage.removeItem('skillconnect_token');
+    } else {
+      sessionStorage.setItem('skillconnect_token', data.token);
+      localStorage.removeItem('skillconnect_token');
+    }
+
+    setToken(data.token);
+    setUser(data.user);
+    return data;
+  };
+
+  // Google OAuth Login / Registration
+  const googleAuth = async ({ credential, role = 'customer', profileData = null }) => {
+    const res = await fetch('/api/auth/google', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential, role, profileData })
+    });
+    const data = await res.json();
+
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Google authentication failed.');
     }
 
     localStorage.setItem('skillconnect_token', data.token);
     setToken(data.token);
     setUser(data.user);
-    return data.user;
+    return data;
   };
 
   // Customer Registration
   const registerCustomer = async (formData) => {
+    const isFormData = formData instanceof FormData;
     const res = await fetch('/api/auth/register/customer', {
       method: 'POST',
-      body: formData // multipart or json
+      headers: isFormData ? {} : { 'Content-Type': 'application/json' },
+      body: isFormData ? formData : JSON.stringify(formData)
     });
     const data = await res.json();
 
     if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Registration failed');
+      throw new Error(data.message || 'Customer registration failed.');
     }
 
     localStorage.setItem('skillconnect_token', data.token);
     setToken(data.token);
     setUser(data.user);
-    return data.user;
+    return data;
   };
 
   // Provider Registration
   const registerProvider = async (formData) => {
+    const isFormData = formData instanceof FormData;
     const res = await fetch('/api/auth/register/provider', {
       method: 'POST',
-      body: formData
+      headers: isFormData ? {} : { 'Content-Type': 'application/json' },
+      body: isFormData ? formData : JSON.stringify(formData)
     });
     const data = await res.json();
 
     if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Registration failed');
+      throw new Error(data.message || 'Service provider registration failed.');
     }
 
     localStorage.setItem('skillconnect_token', data.token);
     setToken(data.token);
     setUser(data.user);
-    return data.user;
+    return data;
   };
 
   // Logout
   const logout = () => {
     localStorage.removeItem('skillconnect_token');
+    sessionStorage.removeItem('skillconnect_token');
     setToken(null);
     setUser(null);
   };
@@ -137,6 +179,7 @@ export const AuthProvider = ({ children }) => {
     loading,
     login,
     adminLogin,
+    googleAuth,
     registerCustomer,
     registerProvider,
     logout,

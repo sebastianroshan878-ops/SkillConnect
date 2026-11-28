@@ -3,10 +3,14 @@ const cors = require('cors');
 const path = require('path');
 const dotenv = require('dotenv');
 const morgan = require('morgan');
+const helmet = require('helmet');
+const mongoSanitize = require('express-mongo-sanitize');
+const rateLimit = require('express-rate-limit');
 const connectDB = require('./config/db');
 const errorHandler = require('./middleware/errorMiddleware');
 
 // Load environment variables
+dotenv.config({ path: path.join(__dirname, '.env') });
 dotenv.config();
 
 // Connect to MongoDB
@@ -14,9 +18,62 @@ connectDB();
 
 const app = express();
 
-// Middleware
+// Security Headers with Helmet
+app.use(
+  helmet({
+    contentSecurityPolicy: false, // Permissive for local Vite dev server
+    crossOriginEmbedderPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' }
+  })
+);
+
+// Body parser with size limits to prevent payload bombs
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// Sanitize inputs to prevent NoSQL injection
+app.use(mongoSanitize());
+
+// General API rate limiter (1000 requests per 15 minutes)
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many requests from this client. Please try again after 15 minutes.'
+  }
+});
+app.use('/api/', apiLimiter);
+
+// Strict Authentication Limiter (protect against brute-force login attacks)
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many authentication attempts. Please try again after 15 minutes.'
+  }
+});
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/register', authLimiter);
+app.use('/api/auth/admin/login', authLimiter);
+
+// OTP Verification rate limiter
+const otpLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many verification code attempts. Please wait 10 minutes.'
+  }
+});
+app.use('/api/provider/bookings/:id/verify-service-otp', otpLimiter);
 
 const allowedOrigins = [
   'http://localhost:5173',
@@ -44,12 +101,62 @@ if (process.env.NODE_ENV === 'development') {
 // Serve uploaded media statically
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
-// Public categories endpoint for registration and browsing
+// Public categories endpoint for registration, subcategories, skills, and browsing
 const Category = require('./models/Category');
+const ProviderProfile = require('./models/ProviderProfile');
+
 app.get('/api/categories', async (req, res) => {
   try {
-    const categories = await Category.find({ isActive: true }).sort({ sortOrder: 1, name: 1 });
+    const { industryGroup } = req.query;
+    const filter = { isActive: true };
+    if (industryGroup && industryGroup !== 'all') {
+      const industryGroupMap = {
+        transportation: /transport|driver/i,
+        transport_drivers: /transport|driver/i,
+        home_repairs: /home|repair/i,
+        home_maintenance: /home|repair/i,
+        it_tech: /tech|it/i,
+        design_media: /design|media/i,
+        oil_industry: /oil|petroleum/i,
+        education: /educat|tutor/i,
+        healthcare: /health|nurs/i,
+        business_finance: /business|finance/i,
+        other_services: /other/i
+      };
+      filter.industryGroup = industryGroupMap[industryGroup] || new RegExp(industryGroup.replace(/_/g, ' '), 'i');
+    }
+    const categories = await Category.find(filter).sort({ sortOrder: 1, name: 1 });
     res.json({ success: true, count: categories.length, categories });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get('/api/categories/skills', async (req, res) => {
+  try {
+    const skills = await ProviderProfile.distinct('skills', {
+      verificationStatus: 'verified',
+      isDemo: { $ne: true }
+    });
+    res.json({ success: true, count: skills.length, skills: skills.filter(Boolean).sort() });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get('/api/categories/:categoryId/subcategories', async (req, res) => {
+  try {
+    const { categoryId } = req.params;
+    const cat = await Category.findById(categoryId);
+    if (!cat) {
+      return res.status(404).json({ success: false, message: 'Category not found.' });
+    }
+    res.json({
+      success: true,
+      categoryId: cat._id,
+      categoryName: cat.name,
+      subcategories: cat.subcategories || []
+    });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -60,6 +167,13 @@ app.use('/api/auth', require('./routes/authRoutes'));
 app.use('/api/customer', require('./routes/customerRoutes'));
 app.use('/api/provider', require('./routes/providerRoutes'));
 app.use('/api/admin', require('./routes/adminRoutes'));
+app.use('/api/payments', require('./routes/paymentRoutes'));
+app.use('/api/documents', require('./routes/documentRoutes'));
+app.use('/api/messages', require('./routes/messageRoutes'));
+
+// Public Multilingual AI Chatbot endpoint
+const { handleChatbotQuery } = require('./controllers/chatbotController');
+app.post('/api/chatbot', handleChatbotQuery);
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {
@@ -76,8 +190,12 @@ app.use(errorHandler);
 
 const PORT = process.env.PORT || 5000;
 
-const server = app.listen(PORT, () => {
-  console.log(`[SkillConnect Server] Running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
-});
+let server = null;
+if (require.main === module) {
+  server = app.listen(PORT, () => {
+    console.log(`[SkillConnect Server] Running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
+  });
+}
 
 module.exports = { app, server };
+

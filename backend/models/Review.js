@@ -48,3 +48,4 @@ reviewSchema.index({ provider: 1, createdAt: -1 });
 reviewSchema.index({ customer: 1 });
 
 module.exports = mongoose.model('Review', reviewSchema);
+

@@ -35,10 +35,12 @@ exports.protect = async (req, res, next) => {
       });
     }
 
-    if (user.status === 'suspended') {
+    if (user.status === 'suspended' || user.isBanned) {
       return res.status(403).json({
         success: false,
-        message: 'Your account has been suspended. Please contact platform support.'
+        message: user.banReason
+          ? `Your account has been suspended: ${user.banReason}`
+          : 'Your account has been suspended. Please contact platform support.'
       });
     }
 
@@ -46,6 +48,18 @@ exports.protect = async (req, res, next) => {
       return res.status(403).json({
         success: false,
         message: 'Your account is deactivated.'
+      });
+    }
+
+    // Session invalidation via tokenVersion check
+    if (
+      decoded.tokenVersion !== undefined &&
+      user.tokenVersion !== undefined &&
+      decoded.tokenVersion < user.tokenVersion
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: 'Session has been invalidated. Please log in again.'
       });
     }
 
@@ -110,3 +124,4 @@ exports.requireVerifiedProvider = async (req, res, next) => {
   req.providerProfile = profile;
   next();
 };
+

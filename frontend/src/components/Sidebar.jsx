@@ -45,7 +45,6 @@ const Sidebar = ({ role = 'customer' }) => {
     navigate('/login');
   };
 
-  // Nav configurations based on exact requirements
   const customerNav = [
     { label: 'Overview', to: '/customer/dashboard', icon: LayoutDashboard },
     { label: 'Find Services', to: '/customer/services', icon: Search },
@@ -75,114 +74,123 @@ const Sidebar = ({ role = 'customer' }) => {
     { label: 'Earnings', to: '/provider/earnings', icon: DollarSign },
     { label: 'Reviews', to: '/provider/reviews', icon: Star },
     { label: 'Verification Status', to: '/provider/verification-status', icon: ShieldCheck },
+    { label: 'Documents & Resume', to: '/provider/documents', icon: FileText },
     { label: 'Settings', to: '/provider/settings', icon: Settings }
   ];
 
-  const adminNav = [
-    { label: 'Dashboard Overview', to: '/admin/dashboard', icon: LayoutDashboard },
-    { label: 'User Management', to: '/admin/users', icon: Users },
-    { label: 'Customer Management', to: '/admin/customers', icon: User },
-    { label: 'Service Provider Management', to: '/admin/providers', icon: Briefcase },
-    { label: 'Provider Verification', to: '/admin/verifications', icon: ShieldCheck },
-    { label: 'Service Category Management', to: '/admin/categories', icon: Grid },
-    { label: 'Service Management', to: '/admin/services', icon: Briefcase },
-    { label: 'Booking Management', to: '/admin/bookings', icon: CalendarCheck },
-    { label: 'Payment Management', to: '/admin/payments', icon: CreditCard },
-    { label: 'Transaction History', to: '/admin/transactions', icon: History },
-    { label: 'Reviews and Ratings', to: '/admin/reviews', icon: Star },
-    { label: 'Complaint Management', to: '/admin/complaints', icon: AlertCircle },
-    { label: 'Reports and Analytics', to: '/admin/reports', icon: FileText },
-    { label: 'Notifications', to: '/admin/notifications', icon: Bell },
-    { label: 'Message Monitoring', to: '/admin/messages', icon: MessageSquare },
-    { label: 'Platform Settings', to: '/admin/settings', icon: Settings },
-    { label: 'Admin Profile', to: '/admin/profile', icon: User },
-    { label: 'Security & Activity Logs', to: '/admin/logs', icon: ShieldAlert }
+  const adminSections = [
+    {
+      title: 'Overview',
+      items: [
+        { label: 'Dashboard', to: '/admin/dashboard', icon: LayoutDashboard }
+      ]
+    },
+    {
+      title: 'Members & KYC',
+      items: [
+        { label: 'Users (All)', to: '/admin/users', icon: Users },
+        { label: 'Customers', to: '/admin/customers', icon: User },
+        { label: 'Service Providers', to: '/admin/providers', icon: Briefcase },
+        { label: 'KYC Verifications', to: '/admin/verifications', icon: ShieldCheck }
+      ]
+    },
+    {
+      title: 'Marketplace Operations',
+      items: [
+        { label: 'Bookings & Orders', to: '/admin/bookings', icon: CalendarCheck },
+        { label: 'Categories & Skills', to: '/admin/categories', icon: Grid },
+        { label: 'Service Catalog', to: '/admin/services', icon: Briefcase },
+        { label: 'Reviews & Ratings', to: '/admin/reviews', icon: Star },
+        { label: 'Complaints & Tickets', to: '/admin/complaints', icon: AlertCircle }
+      ]
+    },
+    {
+      title: 'Finance & Commissions',
+      items: [
+        { label: 'Payments & Settlements', to: '/admin/payments', icon: CreditCard },
+        { label: 'Transaction Ledger', to: '/admin/transactions', icon: History },
+        { label: 'Reports & Analytics', to: '/admin/reports', icon: FileText }
+      ]
+    },
+    {
+      title: 'Governance',
+      items: [
+        { label: 'Platform Settings', to: '/admin/settings', icon: Settings },
+        { label: 'Security & Logs', to: '/admin/logs', icon: ShieldAlert },
+        { label: 'Admin Profile', to: '/admin/profile', icon: User }
+      ]
+    }
   ];
 
   let currentNav = customerNav;
-  let themeStyles = {
-    bg: 'bg-white',
-    border: 'border-slate-200',
-    activeLink: 'bg-brand-50 text-brand-700 font-bold border-r-4 border-brand-600',
-    inactiveLink: 'text-slate-600 hover:bg-slate-50 hover:text-slate-900',
-    headerText: 'SkillConnect Customer'
-  };
-
+  let portalTitle = 'Customer Portal';
   if (role === 'provider') {
     currentNav = providerNav;
-    themeStyles = {
-      bg: 'bg-slate-900',
-      border: 'border-slate-800',
-      activeLink: 'bg-emerald-500/10 text-emerald-400 font-bold border-r-4 border-emerald-500',
-      inactiveLink: 'text-slate-400 hover:bg-slate-800 hover:text-slate-100',
-      headerText: 'Provider Portal'
-    };
+    portalTitle = 'Provider Console';
   } else if (role === 'admin') {
-    currentNav = adminNav;
-    themeStyles = {
-      bg: 'bg-slate-950',
-      border: 'border-slate-850',
-      activeLink: 'bg-indigo-600/20 text-indigo-400 font-bold border-r-4 border-indigo-500',
-      inactiveLink: 'text-slate-400 hover:bg-slate-900 hover:text-slate-100',
-      headerText: 'Administrator Suite'
-    };
+    portalTitle = 'SkillConnect Admin';
   }
-
-  const isDarkMode = role === 'provider' || role === 'admin';
 
   return (
     <>
-      {/* Mobile Menu Toggle Button */}
+      {/* Mobile Floating Toggle */}
       <button
         onClick={() => setMobileOpen(!mobileOpen)}
-        className="lg:hidden fixed bottom-6 right-6 z-50 p-3 bg-brand-600 text-white rounded-full shadow-lg"
+        className="lg:hidden fixed bottom-6 right-6 z-50 p-3 bg-[#0071E3] text-white rounded-full shadow-apple-lg hover:scale-105 active:scale-95 transition-all"
+        aria-label="Toggle Navigation Drawer"
       >
-        {mobileOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+        {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
       </button>
 
-      {/* Sidebar Container */}
+      {/* Mobile Backdrop Overlay */}
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 bg-black/60 dark:bg-black/80 backdrop-blur-sm z-40 lg:hidden"
+          onClick={() => setMobileOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Apple-styled Sidebar */}
       <aside
-        className={`fixed top-0 bottom-0 left-0 z-40 flex flex-col ${themeStyles.bg} border-r ${
-          themeStyles.border
-        } transition-all duration-300 ${
+        className={`fixed lg:top-[72px] top-0 bottom-0 left-0 z-40 lg:z-30 flex flex-col bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-2xl border-r border-slate-200/80 dark:border-[#1F2E45]/80 transition-all duration-300 ${
           collapsed ? 'w-20' : 'w-64'
         } ${mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
-        {/* Sidebar Header */}
-        <div className="h-16 flex items-center justify-between px-4 border-b border-slate-200/10">
+        {/* Header / Portal Badge */}
+        <div className="h-16 flex items-center justify-between px-4 border-b border-slate-100 dark:border-[#1F2E45]/80">
           {!collapsed && (
             <div className="flex items-center gap-2 overflow-hidden">
-              <span className={`text-sm font-extrabold tracking-tight ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>
-                {themeStyles.headerText}
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                {portalTitle}
               </span>
             </div>
           )}
           <button
             onClick={() => setCollapsed(!collapsed)}
-            className={`p-1.5 rounded-lg hidden lg:block ${
-              isDarkMode ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:bg-slate-100'
-            }`}
+            className="p-1.5 rounded-full hidden lg:block text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#151F32] transition"
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
             {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
           </button>
         </div>
 
-        {/* User Mini Profile */}
-        <div className={`p-4 border-b border-slate-200/10 ${collapsed ? 'text-center' : ''}`}>
+        {/* User Badge Section */}
+        <div className={`p-4 border-b border-slate-100 dark:border-[#1F2E45]/80 ${collapsed ? 'text-center' : ''}`}>
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-brand-600 to-indigo-500 text-white flex items-center justify-center font-bold text-sm flex-shrink-0">
+            <div className="w-9 h-9 rounded-2xl bg-gradient-to-tr from-[#0071E3] to-[#2997FF] text-white flex items-center justify-center font-bold text-sm flex-shrink-0 overflow-hidden shadow-apple-sm">
               {user?.avatar ? (
-                <img src={user.avatar} alt={user?.name} className="w-full h-full rounded-xl object-cover" />
+                <img src={user.avatar} alt={user?.name} className="w-full h-full object-cover" />
               ) : (
                 user?.name?.charAt(0).toUpperCase() || 'U'
               )}
             </div>
             {!collapsed && (
               <div className="min-w-0 flex-1">
-                <p className={`text-xs font-bold truncate ${isDarkMode ? 'text-white' : 'text-slate-900'}`}>
+                <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
                   {user?.name}
                 </p>
-                <div className="flex items-center gap-1.5 mt-0.5">
+                <div className="flex items-center gap-1 mt-0.5">
                   <StatusBadge status={user?.role} />
                 </div>
               </div>
@@ -190,48 +198,85 @@ const Sidebar = ({ role = 'customer' }) => {
           </div>
         </div>
 
-        {/* Navigation Items */}
-        <div className="flex-1 overflow-y-auto py-3 px-2 space-y-1">
-          {currentNav.map((item) => {
-            const Icon = item.icon;
-            const isActive = location.pathname === item.to || location.pathname.startsWith(item.to + '/');
+        {/* Navigation List */}
+        <div className="flex-1 overflow-y-auto py-3 px-2 space-y-0.5">
+          {role === 'admin' ? (
+            adminSections.map((sec) => (
+              <div key={sec.title} className="mb-3">
+                {!collapsed && (
+                  <p className="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    {sec.title}
+                  </p>
+                )}
+                <div className="space-y-0.5">
+                  {sec.items.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = location.pathname === item.to || location.pathname.startsWith(item.to + '/');
 
-            return (
-              <NavLink
-                key={item.label}
-                to={item.to}
-                onClick={() => setMobileOpen(false)}
-                className={`flex items-center gap-3 px-3 py-2 rounded-xl text-xs transition duration-150 ${
-                  isActive ? themeStyles.activeLink : themeStyles.inactiveLink
-                } ${collapsed ? 'justify-center' : ''}`}
-                title={collapsed ? item.label : undefined}
-              >
-                <Icon className="w-4 h-4 flex-shrink-0" />
-                {!collapsed && <span className="truncate">{item.label}</span>}
-              </NavLink>
-            );
-          })}
+                    return (
+                      <NavLink
+                        key={item.label}
+                        to={item.to}
+                        onClick={() => setMobileOpen(false)}
+                        className={`flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium transition-all duration-150 ${
+                          isActive
+                            ? 'bg-gradient-to-r from-[#6366F1] to-[#8B5CF6] text-white font-semibold shadow-md shadow-indigo-500/25'
+                            : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#151F32] hover:text-slate-900 dark:hover:text-white'
+                        } ${collapsed ? 'justify-center' : ''}`}
+                        title={collapsed ? item.label : undefined}
+                      >
+                        <Icon className={`w-4 h-4 flex-shrink-0 ${isActive ? 'text-white' : ''}`} />
+                        {!collapsed && <span className="truncate">{item.label}</span>}
+                      </NavLink>
+                    );
+                  })}
+                </div>
+              </div>
+            ))
+          ) : (
+            currentNav.map((item) => {
+              const Icon = item.icon;
+              const isActive = location.pathname === item.to || location.pathname.startsWith(item.to + '/');
+
+              return (
+                <NavLink
+                  key={item.label}
+                  to={item.to}
+                  onClick={() => setMobileOpen(false)}
+                  className={`flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium transition-all duration-150 ${
+                    isActive
+                      ? 'bg-blue-50/80 dark:bg-blue-950/60 text-[#0071E3] dark:text-[#2997FF] shadow-apple-sm font-semibold'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#151F32] hover:text-slate-900 dark:hover:text-white'
+                  } ${collapsed ? 'justify-center' : ''}`}
+                  title={collapsed ? item.label : undefined}
+                >
+                  <Icon className={`w-4 h-4 flex-shrink-0 ${isActive ? 'text-[#0071E3] dark:text-[#2997FF]' : ''}`} />
+                  {!collapsed && <span className="truncate">{item.label}</span>}
+                </NavLink>
+              );
+            })
+          )}
         </div>
 
-        {/* Logout Button */}
-        <div className="p-3 border-t border-slate-200/10">
+        {/* Bottom Logout Control */}
+        <div className="p-3 border-t border-slate-100 dark:border-[#1F2E45]/80">
           <button
             onClick={handleLogout}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold text-rose-500 hover:bg-rose-500/10 transition ${
+            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition ${
               collapsed ? 'justify-center' : ''
             }`}
             title="Sign Out"
           >
             <LogOut className="w-4 h-4 flex-shrink-0" />
-            {!collapsed && <span>Logout</span>}
+            {!collapsed && <span>Sign Out</span>}
           </button>
         </div>
       </aside>
 
-      {/* Mobile Backdrop */}
+      {/* Backdrop for Mobile */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-30 bg-slate-950/60 backdrop-blur-sm lg:hidden"
+          className="fixed inset-0 z-30 bg-black/40 backdrop-blur-sm lg:hidden"
           onClick={() => setMobileOpen(false)}
         />
       )}

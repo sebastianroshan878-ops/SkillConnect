@@ -50,6 +50,55 @@ const serviceSchema = new mongoose.Schema(
     district: {
       type: String,
       default: ''
+    },
+    state: {
+      type: String,
+      default: 'Kerala'
+    },
+    locality: {
+      type: String,
+      default: ''
+    },
+    pinCode: {
+      type: String,
+      default: ''
+    },
+    location: {
+      type: {
+        type: String,
+        enum: ['Point'],
+        default: 'Point'
+      },
+      coordinates: {
+        type: [Number], // [longitude, latitude]
+        default: [75.6027, 11.9866] // Default Ulikkal, Kannur
+      }
+    },
+    serviceRadiusKm: {
+      type: Number,
+      default: 25
+    },
+    isFlagged: {
+      type: Boolean,
+      default: false
+    },
+    moderationStatus: {
+      type: String,
+      enum: ['approved', 'pending_review', 'hidden', 'rejected'],
+      default: 'approved'
+    },
+    moderationReason: {
+      type: String,
+      default: ''
+    },
+    engagementType: {
+      type: String,
+      enum: ['one_time', 'hourly', 'daily', 'contract', 'freelance', 'full_time', 'remote', 'on_site'],
+      default: 'one_time'
+    },
+    isDemo: {
+      type: Boolean,
+      default: false
     }
   },
   { timestamps: true }
@@ -57,6 +106,9 @@ const serviceSchema = new mongoose.Schema(
 
 serviceSchema.index({ provider: 1 });
 serviceSchema.index({ category: 1 });
-serviceSchema.index({ city: 1, district: 1 });
+serviceSchema.index({ city: 1, district: 1, state: 1 });
+serviceSchema.index({ location: '2dsphere' });
+serviceSchema.index({ moderationStatus: 1, isActive: 1 });
 
 module.exports = mongoose.model('Service', serviceSchema);
+

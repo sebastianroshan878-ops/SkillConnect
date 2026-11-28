@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import Sidebar from '../../components/Sidebar';
 import StatusBadge from '../../components/StatusBadge';
+import Modal from '../../components/Modal';
 import {
   CalendarCheck,
   Check,
@@ -12,7 +13,9 @@ import {
   MapPin,
   Calendar,
   Loader2,
-  AlertCircle
+  AlertCircle,
+  ShieldCheck,
+  KeyRound
 } from 'lucide-react';
 
 const ProviderBookings = () => {
@@ -28,6 +31,14 @@ const ProviderBookings = () => {
   const [filter, setFilter] = useState(initialFilter);
   const [loading, setLoading] = useState(true);
   const [actionMessage, setActionMessage] = useState('');
+
+  // OTP Verification Modal
+  const [otpModalOpen, setOtpModalOpen] = useState(false);
+  const [otpType, setOtpType] = useState('arrival'); // 'arrival' or 'completion'
+  const [selectedBookingForOtp, setSelectedBookingForOtp] = useState(null);
+  const [otpInput, setOtpInput] = useState('');
+  const [otpSubmitting, setOtpSubmitting] = useState(false);
+  const [otpError, setOtpError] = useState('');
 
   const fetchBookings = () => {
     setLoading(true);
@@ -46,6 +57,55 @@ const ProviderBookings = () => {
   useEffect(() => {
     fetchBookings();
   }, [filter]);
+
+  const openOtpModal = (booking, type = 'arrival') => {
+    setSelectedBookingForOtp(booking);
+    setOtpType(type);
+    setOtpInput('');
+    setOtpError('');
+    setOtpModalOpen(true);
+  };
+
+  const handleVerifyOtp = async (e) => {
+    e.preventDefault();
+    if (!otpInput || otpInput.trim().length !== 6) {
+      setOtpError('Please enter the 6-digit OTP code provided by the customer.');
+      return;
+    }
+    setOtpSubmitting(true);
+    setOtpError('');
+
+    try {
+      const endpoint = otpType === 'arrival'
+        ? `/api/provider/bookings/${selectedBookingForOtp._id}/verify-service-otp`
+        : `/api/provider/bookings/${selectedBookingForOtp._id}/complete-with-otp`;
+      
+      const payload = {
+        otp: otpInput.trim(),
+        serviceOtp: otpInput.trim(),
+        completionOtp: otpInput.trim()
+      };
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'OTP verification failed');
+
+      setOtpModalOpen(false);
+      setActionMessage(data.message || 'OTP verified successfully!');
+      fetchBookings();
+    } catch (err) {
+      setOtpError(err.message);
+    } finally {
+      setOtpSubmitting(false);
+    }
+  };
 
   const handleUpdateStatus = async (bookingId, status) => {
     setActionMessage('');
@@ -139,8 +199,13 @@ const ProviderBookings = () => {
                       <StatusBadge status={b.status} />
                       <span className="text-xs text-slate-600">•</span>
                       <span className="text-xs font-semibold text-emerald-400">
-                        Total Amount: ${b.totalAmount}
+                        Total Amount: ₹{b.totalAmount}
                       </span>
+                      {b.isServiceOtpVerified && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-950/60 text-blue-400 border border-blue-800">
+                          <ShieldCheck className="w-3 h-3" /> Arrival Verified
+                        </span>
+                      )}
                     </div>
 
                     <h3 className="text-base font-bold text-white">{b.serviceTitle}</h3>
@@ -171,12 +236,12 @@ const ProviderBookings = () => {
                     )}
                   </div>
 
-                  {/* Actions */}
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    {b.status === 'pending' && (
+                  {/* 13-State Uber Workflow Actions */}
+                  <div className="flex flex-col sm:flex-row items-end gap-2 flex-shrink-0">
+                    {(b.status === 'REQUESTED' || b.status === 'pending') && (
                       <>
                         <button
-                          onClick={() => handleUpdateStatus(b._id, 'accepted')}
+                          onClick={() => handleUpdateStatus(b._id, 'ACCEPTED')}
                           disabled={!isVerifiedProvider}
                           title={!isVerifiedProvider ? 'Account must be verified to accept bookings' : ''}
                           className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
@@ -190,7 +255,7 @@ const ProviderBookings = () => {
                         </button>
 
                         <button
-                          onClick={() => handleUpdateStatus(b._id, 'rejected')}
+                          onClick={() => handleUpdateStatus(b._id, 'REJECTED')}
                           className="px-3.5 py-2 rounded-xl text-xs font-semibold text-rose-400 hover:bg-rose-500/10 border border-rose-500/20 transition flex items-center gap-1"
                         >
                           <X className="w-3.5 h-3.5" />
@@ -199,19 +264,83 @@ const ProviderBookings = () => {
                       </>
                     )}
 
-                    {b.status === 'accepted' && (
+                    {b.status === 'ACCEPTED' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          onClick={() => handleUpdateStatus(b._id, 'PROVIDER_ON_THE_WAY')}
+                          className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow"
+                        >
+                          <MapPin className="w-3.5 h-3.5" />
+                          Start Journey (On The Way)
+                        </button>
+                        <button
+                          onClick={() => openOtpModal(b, 'arrival')}
+                          className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-blue-400 border border-blue-500/30 rounded-xl text-xs font-semibold transition flex items-center gap-1.5"
+                          title="Verify arrival code directly"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          Enter OTP
+                        </button>
+                      </div>
+                    )}
+
+                    {b.status === 'PROVIDER_ON_THE_WAY' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          onClick={() => handleUpdateStatus(b._id, 'ARRIVED')}
+                          className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          I Have Arrived at Location
+                        </button>
+                        <button
+                          onClick={() => openOtpModal(b, 'arrival')}
+                          className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-blue-400 border border-blue-500/30 rounded-xl text-xs font-semibold transition flex items-center gap-1.5"
+                          title="Verify arrival code directly"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          Enter OTP
+                        </button>
+                      </div>
+                    )}
+
+                    {b.status === 'ARRIVED' && (
                       <button
-                        onClick={() => handleUpdateStatus(b._id, 'completed')}
-                        className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow"
+                        onClick={() => openOtpModal(b, 'arrival')}
+                        className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-blue-500/30 animate-pulse"
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Mark as Completed
+                        <KeyRound className="w-4 h-4" />
+                        Enter Customer's 6-Digit OTP
                       </button>
                     )}
 
-                    {b.status === 'completed' && (
+                    {(b.status === 'OTP_VERIFIED' || b.status === 'WORK_STARTED' || b.status === 'in_progress') && (
+                      <button
+                        onClick={() => handleUpdateStatus(b._id, 'WORK_COMPLETED')}
+                        className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Mark Work as Completed
+                      </button>
+                    )}
+
+                    {b.status === 'WORK_COMPLETED' && (
+                      <span className="text-xs font-semibold text-amber-400 bg-amber-950/40 px-3 py-1.5 rounded-xl border border-amber-800 flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5" />
+                        Awaiting Customer Confirmation & Payment (₹{b.providerAmount || 500})
+                      </span>
+                    )}
+
+                    {(b.status === 'CUSTOMER_CONFIRMED' || b.status === 'PAYMENT_PENDING') && (
+                      <span className="text-xs font-semibold text-blue-400 bg-blue-950/40 px-3 py-1.5 rounded-xl border border-blue-800 flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5" />
+                        Customer Confirmed • Settling ₹{b.providerAmount || 500}
+                      </span>
+                    )}
+
+                    {(b.status === 'COMPLETED' || b.status === 'completed' || b.status === 'PAYMENT_SUCCESSFUL') && (
                       <span className="text-xs font-semibold text-emerald-400 flex items-center gap-1">
-                        <CheckCircle2 className="w-4 h-4" /> Fulfilled & Paid
+                        <CheckCircle2 className="w-4 h-4" /> Fulfilled & Settled (₹{b.providerAmount || 500})
                       </span>
                     )}
                   </div>
@@ -221,8 +350,63 @@ const ProviderBookings = () => {
           )}
         </div>
       </main>
+
+      {/* OTP Verification Modal */}
+      <Modal
+        isOpen={otpModalOpen}
+        onClose={() => setOtpModalOpen(false)}
+        title={otpType === 'arrival' ? 'Verify Customer Arrival Code' : 'Verify Completion Code'}
+      >
+        <form onSubmit={handleVerifyOtp} className="space-y-4">
+          <p className="text-xs text-slate-400">
+            {otpType === 'arrival'
+              ? 'Ask the customer for their 6-digit Arrival Verification Code displayed on their booking screen to confirm you have arrived at the location.'
+              : 'Enter the customer Completion OTP or confirm job completion to safely record the payment.'}
+          </p>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-300 mb-1">
+              6-Digit Security Code
+            </label>
+            <input
+              type="text"
+              maxLength={6}
+              value={otpInput}
+              onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))}
+              placeholder="123456"
+              className="w-full px-4 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white text-lg font-mono tracking-widest text-center focus:outline-none focus:ring-2 focus:ring-[#0071E3]"
+              required
+            />
+          </div>
+
+          {otpError && (
+            <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-900 text-rose-300 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{otpError}</span>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setOtpModalOpen(false)}
+              className="px-4 py-2 border border-slate-700 rounded-xl text-xs font-semibold text-slate-400 hover:text-white"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={otpSubmitting || otpInput.length !== 6}
+              className="px-5 py-2 bg-[#0071E3] hover:bg-[#0077ED] disabled:opacity-50 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5"
+            >
+              {otpSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Validate Code'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };
 
 export default ProviderBookings;
+

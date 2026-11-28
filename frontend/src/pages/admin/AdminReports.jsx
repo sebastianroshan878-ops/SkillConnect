@@ -57,7 +57,7 @@ const AdminReports = () => {
 
   const exportBookingReport = () => {
     const stats = reports?.bookingStatusStats || [];
-    const rows = [['Booking Status', 'Total Count', 'Gross Value ($)']];
+    const rows = [['Booking Status', 'Total Count', 'Gross Value (INR)']];
     stats.forEach((s) => {
       rows.push([s._id || 'Unassigned', s.count, s.totalValue || 0]);
     });
@@ -66,7 +66,7 @@ const AdminReports = () => {
 
   const exportRevenueReport = () => {
     const revs = reports?.revenueByMonth || [];
-    const rows = [['Month', 'Platform Revenue ($)', 'Total Processed ($)']];
+    const rows = [['Month', 'Platform Revenue (INR)', 'Total Processed (INR)']];
     revs.forEach((r) => {
       rows.push([r._id, r.revenue, r.volume]);
     });
@@ -75,10 +75,10 @@ const AdminReports = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 flex">
+      <div className="min-h-screen bg-[#F4F6FB] dark:bg-[#0B1120] flex">
         <Sidebar role="admin" />
         <div className="flex-1 lg:pl-64 flex items-center justify-center">
-          <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
+          <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />
         </div>
       </div>
     );
@@ -88,14 +88,21 @@ const AdminReports = () => {
   const revenueStats = reports?.revenueByMonth || [];
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex">
+    <div className="min-h-screen bg-[#F4F6FB] dark:bg-[#0B1120] text-slate-800 dark:text-slate-100 flex transition-colors duration-200">
       <Sidebar role="admin" />
 
       <main className="flex-1 lg:pl-64 min-w-0 pb-16">
-        <div className="bg-slate-900 border-b border-slate-800 px-6 py-6 sm:px-8">
+        <div className="bg-white dark:bg-[#111C2E] border-b border-slate-200/80 dark:border-[#1F2E45] px-6 py-5 sm:px-8">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <div>
-              <h1 className="text-2xl font-bold text-white">Platform Reports & Data Export</h1>
+              <div className="flex items-center gap-2 text-xs text-slate-400 mb-1">
+                <span>Finance & Commissions</span>
+                <span>/</span>
+                <span className="font-semibold text-slate-700 dark:text-slate-200">Reports & Analytics</span>
+              </div>
+              <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+                Marketplace Business Intelligence
+              </h1>
               <p className="text-xs text-slate-400 mt-1">
                 Aggregated business intelligence metrics and auditable CSV export logs
               </p>
@@ -104,13 +111,13 @@ const AdminReports = () => {
             <div className="flex items-center gap-3">
               <button
                 onClick={exportBookingReport}
-                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5"
+                className="px-3.5 py-2 bg-slate-100 dark:bg-[#0B1120] hover:bg-slate-200 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-[#1F2E45] rounded-xl text-xs font-semibold transition flex items-center gap-1.5"
               >
                 <Download className="w-4 h-4" /> Export Bookings CSV
               </button>
               <button
                 onClick={exportRevenueReport}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shadow transition flex items-center gap-1.5"
+                className="px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white rounded-xl text-xs font-semibold shadow-md shadow-indigo-500/20 transition flex items-center gap-1.5"
               >
                 <Download className="w-4 h-4" /> Export Revenue CSV
               </button>
@@ -118,19 +125,23 @@ const AdminReports = () => {
           </div>
         </div>
 
-        <div className="px-6 sm:px-8 pt-8 space-y-8">
+        <div className="px-6 sm:px-8 pt-6 space-y-6">
           {/* Booking Status Aggregation */}
-          <div className="bg-slate-900 rounded-3xl p-6 sm:p-7 border border-slate-800 shadow-sm">
-            <h3 className="text-base font-bold text-white mb-4">Bookings Breakdown by Status</h3>
+          <div className="bg-white dark:bg-[#111C2E] rounded-2xl p-6 border border-slate-200/80 dark:border-[#1F2E45] shadow-sm">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-4">
+              Bookings Breakdown by Status
+            </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {bookingStats.map((item, idx) => (
-                <div key={idx} className="p-4 bg-slate-950 rounded-2xl border border-slate-800">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                <div key={idx} className="p-4 bg-slate-50 dark:bg-[#0B1120] rounded-xl border border-slate-200/60 dark:border-[#1F2E45]">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     {item._id || 'Pending'}
                   </span>
-                  <h4 className="text-2xl font-bold text-white mt-1">{item.count} Bookings</h4>
-                  <p className="text-xs text-emerald-400 mt-1 font-semibold">
-                    ${item.totalValue || 0} Total Value
+                  <h4 className="text-xl font-extrabold text-slate-900 dark:text-white mt-1">
+                    {item.count} Bookings
+                  </h4>
+                  <p className="text-xs text-emerald-600 font-semibold mt-1">
+                    ₹{item.totalValue || 0} Total GMV
                   </p>
                 </div>
               ))}
@@ -138,10 +149,12 @@ const AdminReports = () => {
           </div>
 
           {/* Monthly Revenue Performance */}
-          <div className="bg-slate-900 rounded-3xl p-6 sm:p-7 border border-slate-800 shadow-sm">
-            <h3 className="text-base font-bold text-white mb-4">Monthly Financial Performance</h3>
+          <div className="bg-white dark:bg-[#111C2E] rounded-2xl p-6 border border-slate-200/80 dark:border-[#1F2E45] shadow-sm">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-4">
+              Monthly Platform Yield Performance
+            </h3>
             {revenueStats.length === 0 ? (
-              <p className="text-xs text-slate-500 py-6 text-center">
+              <p className="text-xs text-slate-400 py-6 text-center">
                 Financial data will compile here as booking payments settle.
               </p>
             ) : (
@@ -149,17 +162,17 @@ const AdminReports = () => {
                 {revenueStats.map((r, idx) => (
                   <div
                     key={idx}
-                    className="p-4 bg-slate-950 rounded-2xl border border-slate-800 flex items-center justify-between"
+                    className="p-4 bg-slate-50 dark:bg-[#0B1120] rounded-xl border border-slate-200/60 dark:border-[#1F2E45] flex items-center justify-between"
                   >
                     <div>
-                      <h4 className="text-sm font-bold text-white">{r._id}</h4>
-                      <p className="text-xs text-slate-400">Processed Volume: ${r.volume}</p>
+                      <h4 className="text-xs font-bold text-slate-900 dark:text-white">{r._id}</h4>
+                      <p className="text-[11px] text-slate-400">Processed Volume: ₹{r.volume}</p>
                     </div>
                     <div className="text-right">
-                      <span className="text-base font-extrabold text-emerald-400">
-                        +${r.revenue}
+                      <span className="text-base font-extrabold text-emerald-600">
+                        +₹{r.revenue}
                       </span>
-                      <p className="text-[11px] text-slate-500">Net Platform Commission</p>
+                      <p className="text-[10px] text-slate-400">Net Platform Commission</p>
                     </div>
                   </div>
                 ))}

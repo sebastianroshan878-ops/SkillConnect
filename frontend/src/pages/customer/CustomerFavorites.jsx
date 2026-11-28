@@ -114,3 +114,4 @@ const CustomerFavorites = () => {
 };
 
 export default CustomerFavorites;
+

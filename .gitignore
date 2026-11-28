@@ -3,6 +3,16 @@ data/
 backend/node_modules
 frontend/node_modules
 frontend/dist
+.env
+.env.*
+backend/.env
 .env.local
+backend/backup_pre_atlas/
+backend/backups/
+backend/uploads/*
+!backend/uploads/.gitkeep
+backend/secure_storage/*
+!backend/secure_storage/.gitkeep
 .DS_Store
 *.log
+

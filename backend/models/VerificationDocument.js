@@ -44,3 +44,4 @@ const verificationDocumentSchema = new mongoose.Schema(
 verificationDocumentSchema.index({ provider: 1, status: 1 });
 
 module.exports = mongoose.model('VerificationDocument', verificationDocumentSchema);
+

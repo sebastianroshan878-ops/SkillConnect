@@ -18,7 +18,7 @@ const notificationSchema = new mongoose.Schema(
     },
     type: {
       type: String,
-      enum: ['booking', 'system', 'verification', 'payment', 'complaint'],
+      enum: ['booking', 'system', 'verification', 'payment', 'complaint', 'chat', 'message'],
       default: 'system'
     },
     link: {
@@ -36,3 +36,4 @@ const notificationSchema = new mongoose.Schema(
 notificationSchema.index({ recipient: 1, isRead: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Notification', notificationSchema);
+

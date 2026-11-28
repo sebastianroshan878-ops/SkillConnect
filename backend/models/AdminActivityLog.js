@@ -43,3 +43,4 @@ const adminActivityLogSchema = new mongoose.Schema(
 adminActivityLogSchema.index({ createdAt: -1 });
 
 module.exports = mongoose.model('AdminActivityLog', adminActivityLogSchema);
+

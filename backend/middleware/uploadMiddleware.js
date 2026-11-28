@@ -12,19 +12,24 @@ const storage = multer.diskStorage({
     cb(null, uploadsDir);
   },
   filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname);
+    let ext = path.extname(file.originalname || '');
+    if (!ext && file.mimetype && (file.mimetype.startsWith('audio/') || file.mimetype.includes('webm'))) {
+      ext = file.mimetype.includes('wav') ? '.wav' : '.webm';
+    }
     const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    cb(null, `${file.fieldname}-${uniqueSuffix}${ext}`);
+    cb(null, `${file.fieldname}-${uniqueSuffix}${ext || '.bin'}`);
   }
 });
 
 const fileFilter = (req, file, cb) => {
-  const allowed = /jpeg|jpg|png|webp|pdf/;
-  const ext = path.extname(file.originalname).toLowerCase();
-  if (allowed.test(ext)) {
+  const allowed = /jpeg|jpg|png|webp|gif|svg|pdf|doc|docx|webm|wav|mp3|ogg|m4a|aac|mp4/;
+  const ext = (path.extname(file.originalname || '') || '').toLowerCase().replace('.', '');
+  // Also check mimetype for audio recordings where originalname might lack extension
+  const isAudioMime = file.mimetype && (file.mimetype.startsWith('audio/') || file.mimetype.includes('webm'));
+  if (allowed.test(ext) || isAudioMime) {
     cb(null, true);
   } else {
-    cb(new Error('Only images (jpg, png, webp) and PDF documents are allowed'));
+    cb(new Error('Only images, documents, and voice audio files are allowed'));
   }
 };
 
@@ -35,3 +40,4 @@ const upload = multer({
 });
 
 module.exports = upload;
+

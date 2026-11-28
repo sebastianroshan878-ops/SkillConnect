@@ -29,8 +29,16 @@ const AdminCategories = () => {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [icon, setIcon] = useState('Wrench');
+  const [industryGroup, setIndustryGroup] = useState('home_maintenance');
   const [subcategoriesInput, setSubcategoriesInput] = useState('');
   const [isActive, setIsActive] = useState(true);
+  const [requiresResume, setRequiresResume] = useState(false);
+  const [pricingModel, setPricingModel] = useState('fixed');
+  const [minFare, setMinFare] = useState(30);
+  const [perKmRate, setPerKmRate] = useState(15);
+  const [defaultHourlyRate, setDefaultHourlyRate] = useState(150);
+  const [defaultFixedPrice, setDefaultFixedPrice] = useState(500);
+  const [requiresVehicleDetails, setRequiresVehicleDetails] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const fetchCategories = () => {
@@ -55,8 +63,16 @@ const AdminCategories = () => {
     setName('');
     setDescription('');
     setIcon('Wrench');
+    setIndustryGroup('home_maintenance');
     setSubcategoriesInput('');
     setIsActive(true);
+    setRequiresResume(false);
+    setPricingModel('fixed');
+    setMinFare(30);
+    setPerKmRate(15);
+    setDefaultHourlyRate(150);
+    setDefaultFixedPrice(500);
+    setRequiresVehicleDetails(false);
     setIsModalOpen(true);
   };
 
@@ -65,10 +81,18 @@ const AdminCategories = () => {
     setName(cat.name);
     setDescription(cat.description || '');
     setIcon(cat.icon || 'Wrench');
+    setIndustryGroup(cat.industryGroup || 'home_maintenance');
     setSubcategoriesInput(
       cat.subcategories ? cat.subcategories.map((s) => s.name).join(', ') : ''
     );
     setIsActive(cat.isActive ?? true);
+    setRequiresResume(Boolean(cat.requiresResume));
+    setPricingModel(cat.pricingModel || 'fixed');
+    setMinFare(cat.pricingConfig?.minFare || 30);
+    setPerKmRate(cat.pricingConfig?.perKmRate || 15);
+    setDefaultHourlyRate(cat.pricingConfig?.defaultHourlyRate || 150);
+    setDefaultFixedPrice(cat.pricingConfig?.defaultFixedPrice || 500);
+    setRequiresVehicleDetails(Boolean(cat.requiresVehicleDetails));
     setIsModalOpen(true);
   };
 
@@ -86,8 +110,19 @@ const AdminCategories = () => {
         name,
         description,
         icon,
+        industryGroup,
         isActive,
-        subcategories: parsedSubs
+        subcategories: parsedSubs,
+        requiresResume,
+        pricingModel,
+        pricingConfig: {
+          minFare: Number(minFare) || 30,
+          includedKm: 1,
+          perKmRate: Number(perKmRate) || 15,
+          defaultHourlyRate: Number(defaultHourlyRate) || 150,
+          defaultFixedPrice: Number(defaultFixedPrice) || 500
+        },
+        requiresVehicleDetails
       };
 
       const method = editingCatId ? 'PUT' : 'POST';
@@ -244,6 +279,24 @@ const AdminCategories = () => {
           </div>
 
           <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">Universal Industry Group *</label>
+            <select
+              value={industryGroup}
+              onChange={(e) => setIndustryGroup(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+            >
+              <option value="transportation">Transportation & Logistics (Drivers, Delivery)</option>
+              <option value="home_maintenance">Home Services & Trades (Plumbing, Electrical, Carpentry)</option>
+              <option value="it_tech">IT & Tech (Web/App Dev, Cloud, Cybersecurity)</option>
+              <option value="design_media">Creative, Design & Media (UI/UX, Video, Photography)</option>
+              <option value="education">Education & Tutoring (Academics, Languages, Coding)</option>
+              <option value="healthcare">Healthcare & Nursing (Home Care, Physio, Elder Support)</option>
+              <option value="business_finance">Business & Finance (Accounting, Legal, GST)</option>
+              <option value="other">Hospitality, Events & Other Services</option>
+            </select>
+          </div>
+
+          <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">Description</label>
             <textarea
               rows="3"
@@ -265,6 +318,101 @@ const AdminCategories = () => {
               placeholder="e.g. Wiring, Switchboard, Lighting, Rewiring"
               className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
             />
+          </div>
+
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
+            <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">Pricing & Job Requirements Configuration</h4>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Pricing Model *</label>
+              <select
+                value={pricingModel}
+                onChange={(e) => setPricingModel(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs bg-white dark:bg-slate-800"
+              >
+                <option value="fixed">Fixed Service Package (e.g. Home Cleaning, Fan Repair)</option>
+                <option value="per_km">Kilometer-Based (Transportation, Drivers, Shifting)</option>
+                <option value="per_hour">Hourly Rate (Electrician, Plumber, Technician)</option>
+                <option value="per_day">Daily Rate (Skilled Labour, Construction)</option>
+                <option value="starting_price">Starting Baseline Price (Graphic Design, Web)</option>
+                <option value="custom_quote">Custom Quotation & Inspection</option>
+              </select>
+            </div>
+
+            {pricingModel === 'per_km' && (
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-0.5">Base Fare (1st KM) (₹)</label>
+                  <input
+                    type="number"
+                    value={minFare}
+                    onChange={(e) => setMinFare(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-0.5">Additional Per KM (₹)</label>
+                  <input
+                    type="number"
+                    value={perKmRate}
+                    onChange={(e) => setPerKmRate(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                  />
+                </div>
+              </div>
+            )}
+
+            {pricingModel === 'per_hour' && (
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-0.5">Default Hourly Rate (₹)</label>
+                <input
+                  type="number"
+                  value={defaultHourlyRate}
+                  onChange={(e) => setDefaultHourlyRate(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                />
+              </div>
+            )}
+
+            {pricingModel === 'fixed' && (
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-0.5">Default Fixed Package Price (₹)</label>
+                <input
+                  type="number"
+                  value={defaultFixedPrice}
+                  onChange={(e) => setDefaultFixedPrice(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                />
+              </div>
+            )}
+
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  id="reqResume"
+                  checked={requiresResume}
+                  onChange={(e) => setRequiresResume(e.target.checked)}
+                  className="w-4 h-4 rounded text-indigo-600"
+                />
+                <label htmlFor="reqResume" className="text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                  Require Resume / CV for Providers (Uncheck for manual/driver trades)
+                </label>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  id="reqVehicle"
+                  checked={requiresVehicleDetails}
+                  onChange={(e) => setRequiresVehicleDetails(e.target.checked)}
+                  className="w-4 h-4 rounded text-indigo-600"
+                />
+                <label htmlFor="reqVehicle" className="text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                  Require Driving License & Vehicle Details (For Driver / Transport)
+                </label>
+              </div>
+            </div>
           </div>
 
           <div className="flex items-center gap-2 pt-1">
@@ -303,3 +451,4 @@ const AdminCategories = () => {
 };
 
 export default AdminCategories;
+

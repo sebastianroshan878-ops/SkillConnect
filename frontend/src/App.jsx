@@ -1,9 +1,14 @@
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { ThemeProvider } from './context/ThemeContext';
+import { LanguageProvider } from './context/LanguageContext';
 import { AuthProvider } from './context/AuthContext';
+import GoogleOAuthWrapper from './components/GoogleOAuthWrapper';
 import ProtectedRoute from './components/ProtectedRoute';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
+import FloatingChatSupport from './components/FloatingChatSupport';
+import AnimatedBackground from './components/AnimatedBackground';
 
 // Public Pages
 import Home from './pages/Home';
@@ -23,6 +28,7 @@ import NotFound from './pages/NotFound';
 import CustomerDashboard from './pages/customer/CustomerDashboard';
 import CustomerServices from './pages/customer/CustomerServices';
 import CustomerBookings from './pages/customer/CustomerBookings';
+import CustomerMessages from './pages/customer/CustomerMessages';
 import CustomerFavorites from './pages/customer/CustomerFavorites';
 import CustomerReviews from './pages/customer/CustomerReviews';
 import CustomerComplaints from './pages/customer/CustomerComplaints';
@@ -33,13 +39,18 @@ import CustomerSettings from './pages/customer/CustomerSettings';
 import ProviderDashboard from './pages/provider/ProviderDashboard';
 import ProviderServices from './pages/provider/ProviderServices';
 import ProviderBookings from './pages/provider/ProviderBookings';
+import ProviderCompletedJobs from './pages/provider/ProviderCompletedJobs';
 import ProviderPortfolio from './pages/provider/ProviderPortfolio';
 import ProviderEarnings from './pages/provider/ProviderEarnings';
 import ProviderProfile from './pages/provider/ProviderProfile';
 import ProviderAvailability from './pages/provider/ProviderAvailability';
 import ProviderVerificationStatus from './pages/provider/ProviderVerificationStatus';
 import ProviderReviews from './pages/provider/ProviderReviews';
+import ProviderMessages from './pages/provider/ProviderMessages';
 import ProviderSettings from './pages/provider/ProviderSettings';
+import ProviderDocuments from './pages/provider/ProviderDocuments';
+import PrivacyPolicy from './pages/public/PrivacyPolicy';
+import TermsOfService from './pages/public/TermsOfService';
 
 // Admin Pages
 import AdminDashboard from './pages/admin/AdminDashboard';
@@ -56,15 +67,21 @@ import AdminSettings from './pages/admin/AdminSettings';
 import AdminLogs from './pages/admin/AdminLogs';
 import AdminProfile from './pages/admin/AdminProfile';
 
-function App() {
-  return (
-    <AuthProvider>
-      <Router>
-        <div className="min-h-screen flex flex-col bg-slate-50 text-slate-800">
-          <Navbar />
+function AppContent() {
+  const location = useLocation();
+  // Hide landing page marketing footer on portal dashboard pages (Admin, Provider, Customer)
+  const isPortal =
+    location.pathname.startsWith('/admin') ||
+    location.pathname.startsWith('/provider') ||
+    location.pathname.startsWith('/customer');
 
-          <div className="flex-1">
-            <Routes>
+  return (
+    <div className="min-h-screen flex flex-col relative text-slate-900 dark:text-white transition-colors duration-200">
+      <AnimatedBackground />
+      <Navbar />
+
+      <div className="flex-1 relative z-10 page-fade-in flex flex-col min-h-0 w-full pt-[72px]">
+        <Routes>
               {/* ================= PUBLIC ROUTES ================= */}
               <Route path="/" element={<Home />} />
               <Route path="/login" element={<MainLogin />} />
@@ -82,6 +99,8 @@ function App() {
 
               <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="/reset-password/:token" element={<ResetPassword />} />
+              <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+              <Route path="/terms-of-service" element={<TermsOfService />} />
               <Route path="/unauthorized" element={<Unauthorized />} />
 
               {/* ================= CUSTOMER PROTECTED ROUTES ================= */}
@@ -121,7 +140,7 @@ function App() {
                 path="/customer/messages"
                 element={
                   <ProtectedRoute allowedRoles={['customer']}>
-                    <CustomerBookings />
+                    <CustomerMessages />
                   </ProtectedRoute>
                 }
               />
@@ -219,7 +238,7 @@ function App() {
                 path="/provider/completed-jobs"
                 element={
                   <ProtectedRoute allowedRoles={['provider']}>
-                    <ProviderBookings />
+                    <ProviderCompletedJobs />
                   </ProtectedRoute>
                 }
               />
@@ -264,6 +283,14 @@ function App() {
                 }
               />
               <Route
+                path="/provider/documents"
+                element={
+                  <ProtectedRoute allowedRoles={['provider']}>
+                    <ProviderDocuments />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
                 path="/provider/reviews"
                 element={
                   <ProtectedRoute allowedRoles={['provider']}>
@@ -275,7 +302,7 @@ function App() {
                 path="/provider/messages"
                 element={
                   <ProtectedRoute allowedRoles={['provider']}>
-                    <ProviderBookings />
+                    <ProviderMessages />
                   </ProtectedRoute>
                 }
               />
@@ -447,11 +474,27 @@ function App() {
             </Routes>
           </div>
 
-          <Footer />
+          <FloatingChatSupport />
+          {!isPortal && <Footer />}
         </div>
-      </Router>
-    </AuthProvider>
+  );
+}
+
+function App() {
+  return (
+    <ThemeProvider>
+      <LanguageProvider>
+        <GoogleOAuthWrapper>
+          <AuthProvider>
+            <Router>
+              <AppContent />
+            </Router>
+          </AuthProvider>
+        </GoogleOAuthWrapper>
+      </LanguageProvider>
+    </ThemeProvider>
   );
 }
 
 export default App;
+
