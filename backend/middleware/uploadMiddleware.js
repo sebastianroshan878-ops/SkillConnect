@@ -1,15 +1,43 @@
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 
-const uploadsDir = path.join(__dirname, '..', 'uploads');
-if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir, { recursive: true });
+const isServerless = Boolean(
+  process.env.VERCEL ||
+  process.env.NOW_REGION ||
+  process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+
+let uploadsDir = isServerless
+  ? path.join(os.tmpdir(), 'skillconnect_uploads')
+  : path.join(__dirname, '..', 'uploads');
+
+function ensureUploadsDir() {
+  try {
+    if (!fs.existsSync(uploadsDir)) {
+      fs.mkdirSync(uploadsDir, { recursive: true });
+    }
+    return uploadsDir;
+  } catch (err) {
+    // Fallback to OS temp dir if deployment filesystem is read-only (e.g., Vercel)
+    uploadsDir = path.join(os.tmpdir(), 'skillconnect_uploads');
+    try {
+      if (!fs.existsSync(uploadsDir)) {
+        fs.mkdirSync(uploadsDir, { recursive: true });
+      }
+    } catch (_) {
+      // Ignore if unable to pre-create
+    }
+    return uploadsDir;
+  }
 }
+
+ensureUploadsDir();
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    cb(null, uploadsDir);
+    cb(null, ensureUploadsDir());
   },
   filename: (req, file, cb) => {
     let ext = path.extname(file.originalname || '');
@@ -38,6 +66,9 @@ const upload = multer({
   limits: { fileSize: 10 * 1024 * 1024 }, // 10MB limit
   fileFilter
 });
+
+upload.uploadsDir = uploadsDir;
+upload.ensureUploadsDir = ensureUploadsDir;
 
 module.exports = upload;
 

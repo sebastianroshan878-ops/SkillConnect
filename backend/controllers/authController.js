@@ -11,6 +11,7 @@ const Notification = require('../models/Notification');
 const AdminActivityLog = require('../models/AdminActivityLog');
 const { resolveCoordinates } = require('../utils/geoUtils');
 const { maskIdentityNumber } = require('../services/kycVerificationService');
+const uploadMiddleware = require('../middleware/uploadMiddleware');
 
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID || '');
 
@@ -430,7 +431,8 @@ exports.registerProvider = async (req, res, next) => {
 
     if (resumeFile) {
       const rUrl = `/uploads/${resumeFile.filename}`;
-      const filePath = path.join(__dirname, '..', 'uploads', resumeFile.filename);
+      const baseUploadsDir = uploadMiddleware.uploadsDir || path.join(__dirname, '..', 'uploads');
+      const filePath = resumeFile.path || path.join(baseUploadsDir, resumeFile.filename);
       let fHash = '';
       try {
         if (fs.existsSync(filePath)) {

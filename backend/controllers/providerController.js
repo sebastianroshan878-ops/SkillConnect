@@ -17,11 +17,13 @@ const cashfreeService = require('../services/cashfreeService');
 const { resolveCoordinates } = require('../utils/geoUtils');
 const {
   SECURE_DOCS_DIR,
+  ensureSecureDocsDir,
   generateSignedDocumentToken,
   generateSafeFilename,
   calculateSha256,
   verifySignedDocumentToken
 } = require('../utils/secureDocumentUtils');
+const uploadMiddleware = require('../middleware/uploadMiddleware');
 const {
   getKycConfigurationStatus,
   verifyIdentityDocument,
@@ -800,7 +802,8 @@ exports.uploadResume = async (req, res, next) => {
     }
 
     const rUrl = `/uploads/${req.file.filename}`;
-    const filePath = path.join(__dirname, '..', 'uploads', req.file.filename);
+    const baseUploadsDir = uploadMiddleware.uploadsDir || path.join(__dirname, '..', 'uploads');
+    const filePath = req.file.path || path.join(baseUploadsDir, req.file.filename);
     let fHash = '';
     try {
       if (fs.existsSync(filePath)) {
@@ -860,7 +863,8 @@ exports.downloadResume = async (req, res, next) => {
     if (!profile || !profile.resumeDocument || !profile.resumeDocument.filename) {
       return res.status(404).json({ success: false, message: 'No resume found for this profile.' });
     }
-    const filePath = path.join(__dirname, '..', 'uploads', profile.resumeDocument.filename);
+    const baseUploadsDir = uploadMiddleware.uploadsDir || path.join(__dirname, '..', 'uploads');
+    const filePath = path.join(baseUploadsDir, profile.resumeDocument.filename);
     if (!fs.existsSync(filePath)) {
       return res.status(404).json({ success: false, message: 'Resume file not found on server.' });
     }
@@ -1599,7 +1603,8 @@ exports.uploadProviderResume = async (req, res, next) => {
     // Save document to secure private storage
     const fileHash = calculateSha256(fileBuffer);
     const safeFilename = generateSafeFilename(originalFilename);
-    const destinationPath = path.join(SECURE_DOCS_DIR, safeFilename);
+    const docsDir = ensureSecureDocsDir ? ensureSecureDocsDir() : SECURE_DOCS_DIR;
+    const destinationPath = path.join(docsDir, safeFilename);
 
     fs.writeFileSync(destinationPath, fileBuffer);
 
@@ -2011,7 +2016,8 @@ exports.getProviderSelfiePreview = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Selfie not found.' });
     }
 
-    const filePath = path.join(SECURE_DOCS_DIR, profile.liveSelfieVerification.storageFilename);
+    const docsDir = ensureSecureDocsDir ? ensureSecureDocsDir() : SECURE_DOCS_DIR;
+    const filePath = path.join(docsDir, profile.liveSelfieVerification.storageFilename);
     if (!fs.existsSync(filePath)) {
       return res.status(404).json({ success: false, message: 'Selfie file not found in secure storage.' });
     }

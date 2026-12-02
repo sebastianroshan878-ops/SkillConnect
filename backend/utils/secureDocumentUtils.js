@@ -1,14 +1,39 @@
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const crypto = require('crypto');
 
-// Secure document storage root directory (completely outside public /uploads)
-const SECURE_DOCS_DIR = path.join(__dirname, '..', 'secure_storage', 'documents');
+const isServerless = Boolean(
+  process.env.VERCEL ||
+  process.env.NOW_REGION ||
+  process.env.AWS_LAMBDA_FUNCTION_NAME
+);
 
-// Ensure secure storage directory exists
-if (!fs.existsSync(SECURE_DOCS_DIR)) {
-  fs.mkdirSync(SECURE_DOCS_DIR, { recursive: true });
+// Secure document storage root directory (uses /tmp on serverless read-only environments)
+let SECURE_DOCS_DIR = isServerless
+  ? path.join(os.tmpdir(), 'skillconnect_secure_storage', 'documents')
+  : path.join(__dirname, '..', 'secure_storage', 'documents');
+
+function ensureSecureDocsDir() {
+  try {
+    if (!fs.existsSync(SECURE_DOCS_DIR)) {
+      fs.mkdirSync(SECURE_DOCS_DIR, { recursive: true });
+    }
+    return SECURE_DOCS_DIR;
+  } catch (err) {
+    SECURE_DOCS_DIR = path.join(os.tmpdir(), 'skillconnect_secure_storage', 'documents');
+    try {
+      if (!fs.existsSync(SECURE_DOCS_DIR)) {
+        fs.mkdirSync(SECURE_DOCS_DIR, { recursive: true });
+      }
+    } catch (_) {
+      // Ignore if unable to pre-create
+    }
+    return SECURE_DOCS_DIR;
+  }
 }
+
+ensureSecureDocsDir();
 
 // Secret key for HMAC signed URLs
 const SIGNED_URL_SECRET =
@@ -196,6 +221,7 @@ function verifySignedDocumentToken(token, documentId) {
 
 module.exports = {
   SECURE_DOCS_DIR,
+  ensureSecureDocsDir,
   ALLOWED_MIME_TYPES,
   validateMagicBytes,
   calculateSha256,

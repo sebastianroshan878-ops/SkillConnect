@@ -3,6 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const {
   SECURE_DOCS_DIR,
+  ensureSecureDocsDir,
   generateSignedDocumentToken,
   validateMagicBytes
 } = require('../utils/secureDocumentUtils');
@@ -183,7 +184,8 @@ async function processLiveSelfie({
   // 2. Write to secure private storage outside public root
   const ext = quality.imageType === 'image/png' ? 'png' : quality.imageType === 'image/webp' ? 'webp' : 'jpg';
   const safeFilename = `selfie_${userId}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.${ext}`;
-  const filePath = path.join(SECURE_DOCS_DIR, safeFilename);
+  const docsDir = ensureSecureDocsDir ? ensureSecureDocsDir() : SECURE_DOCS_DIR;
+  const filePath = path.join(docsDir, safeFilename);
 
   fs.writeFileSync(filePath, imageBuffer);
 

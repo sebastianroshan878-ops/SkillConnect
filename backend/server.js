@@ -1,4 +1,5 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const cors = require('cors');
 const path = require('path');
 const dotenv = require('dotenv');
@@ -8,15 +9,23 @@ const mongoSanitize = require('express-mongo-sanitize');
 const rateLimit = require('express-rate-limit');
 const connectDB = require('./config/db');
 const errorHandler = require('./middleware/errorMiddleware');
+const upload = require('./middleware/uploadMiddleware');
 
 // Load environment variables
 dotenv.config({ path: path.join(__dirname, '.env') });
 dotenv.config();
 
-// Connect to MongoDB
-connectDB();
+// Attempt initial DB connection on startup locally (serverless awaits per-request)
+if (!process.env.VERCEL) {
+  connectDB().catch((err) => {
+    console.warn('[SkillConnect Startup DB Notice]:', err.message);
+  });
+}
 
 const app = express();
+
+// Trust Vercel / reverse-proxy headers so rate limiting and IP detection work cleanly
+app.set('trust proxy', 1);
 
 // Security Headers with Helmet
 app.use(
@@ -40,6 +49,7 @@ const apiLimiter = rateLimit({
   max: 1000,
   standardHeaders: true,
   legacyHeaders: false,
+  validate: { xForwardedForHeader: false, trustProxy: false },
   message: {
     success: false,
     message: 'Too many requests from this client. Please try again after 15 minutes.'
@@ -53,6 +63,7 @@ const authLimiter = rateLimit({
   max: 30,
   standardHeaders: true,
   legacyHeaders: false,
+  validate: { xForwardedForHeader: false, trustProxy: false },
   message: {
     success: false,
     message: 'Too many authentication attempts. Please try again after 15 minutes.'
@@ -68,6 +79,7 @@ const otpLimiter = rateLimit({
   max: 15,
   standardHeaders: true,
   legacyHeaders: false,
+  validate: { xForwardedForHeader: false, trustProxy: false },
   message: {
     success: false,
     message: 'Too many verification code attempts. Please wait 10 minutes.'
@@ -98,8 +110,47 @@ if (process.env.NODE_ENV === 'development') {
   app.use(morgan('dev'));
 }
 
-// Serve uploaded media statically
+// Serve uploaded media statically (supports both active /tmp on Vercel and local /uploads)
+app.use('/uploads', express.static(upload.ensureUploadsDir()));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+
+// Health check endpoint (does not fail if DB is still connecting, reports live state)
+app.get('/api/health', async (req, res) => {
+  let dbState = mongoose.connection.readyState;
+  let dbError = null;
+  if (dbState !== 1) {
+    try {
+      await connectDB();
+      dbState = mongoose.connection.readyState;
+    } catch (err) {
+      dbError = err.message;
+    }
+  }
+  res.status(200).json({
+    status: 'healthy',
+    system: 'SkillConnect Platform API',
+    version: '1.0.0',
+    dbConnected: dbState === 1,
+    dbReadyState: dbState,
+    dbError: dbError || undefined,
+    environment: process.env.VERCEL ? 'vercel' : (process.env.NODE_ENV || 'development'),
+    timestamp: new Date().toISOString()
+  });
+});
+
+// Ensure MongoDB connection is active before processing API requests (serverless cold-start guard)
+app.use('/api', async (req, res, next) => {
+  if (req.path === '/health') return next();
+  try {
+    await connectDB();
+    next();
+  } catch (dbErr) {
+    return res.status(503).json({
+      success: false,
+      message: `Database connection error: ${dbErr.message}. Please verify MONGO_URI and MongoDB Atlas Network Access (0.0.0.0/0).`
+    });
+  }
+});
 
 // Public categories endpoint for registration, subcategories, skills, and browsing
 const Category = require('./models/Category');
@@ -175,13 +226,11 @@ app.use('/api/messages', require('./routes/messageRoutes'));
 const { handleChatbotQuery } = require('./controllers/chatbotController');
 app.post('/api/chatbot', handleChatbotQuery);
 
-// Health check endpoint
-app.get('/api/health', (req, res) => {
-  res.status(200).json({
-    status: 'healthy',
-    system: 'SkillConnect Platform API',
-    version: '1.0.0',
-    timestamp: new Date().toISOString()
+// JSON 404 fallback for unmatched API routes
+app.use('/api', (req, res) => {
+  res.status(404).json({
+    success: false,
+    message: `API endpoint not found: ${req.method} ${req.originalUrl}`
   });
 });
 
@@ -191,7 +240,7 @@ app.use(errorHandler);
 const PORT = process.env.PORT || 5000;
 
 let server = null;
-if (require.main === module || !process.env.VERCEL) {
+if (require.main === module && !process.env.VERCEL) {
   server = app.listen(PORT, () => {
     console.log(`[SkillConnect Server] Running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
   });

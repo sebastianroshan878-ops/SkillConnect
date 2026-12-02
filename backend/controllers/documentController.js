@@ -7,6 +7,7 @@ const VerificationRequest = require('../models/VerificationRequest');
 const Booking = require('../models/Booking');
 const {
   SECURE_DOCS_DIR,
+  ensureSecureDocsDir,
   ALLOWED_MIME_TYPES,
   validateMagicBytes,
   calculateSha256,
@@ -64,7 +65,8 @@ const uploadDocument = async (req, res) => {
 
     // 3. Generate random safe filename and write to secure storage
     const safeFilename = generateSafeFilename(originalFilename);
-    const destinationPath = path.join(SECURE_DOCS_DIR, safeFilename);
+    const docsDir = ensureSecureDocsDir ? ensureSecureDocsDir() : SECURE_DOCS_DIR;
+    const destinationPath = path.join(docsDir, safeFilename);
 
     fs.writeFileSync(destinationPath, fileBuffer);
 

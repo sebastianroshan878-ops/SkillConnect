@@ -49,6 +49,24 @@ export const AuthProvider = ({ children }) => {
     loadUser(token);
   }, [token]);
 
+  const parseJsonResponse = async (res, fallbackMessage) => {
+    const rawText = await res.text();
+    let data = null;
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch (_) {
+      throw new Error(
+        res.status >= 500
+          ? `Server error (${res.status}). Check Vercel backend logs & MongoDB Atlas Network Access (0.0.0.0/0).`
+          : fallbackMessage
+      );
+    }
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || fallbackMessage);
+    }
+    return data;
+  };
+
   // Unified login for Customer & Service Provider (Email OR Username)
   const login = async (identifier, password, expectedRole = null, rememberMe = true) => {
     const res = await fetch('/api/auth/login', {
@@ -56,11 +74,7 @@ export const AuthProvider = ({ children }) => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ identifier, password, expectedRole })
     });
-    const data = await res.json();
-
-    if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Login failed. Please check your credentials.');
-    }
+    const data = await parseJsonResponse(res, 'Login failed. Please check your credentials.');
 
     if (rememberMe) {
       localStorage.setItem('skillconnect_token', data.token);
@@ -82,11 +96,7 @@ export const AuthProvider = ({ children }) => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ identifier, password })
     });
-    const data = await res.json();
-
-    if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Administrator authentication failed.');
-    }
+    const data = await parseJsonResponse(res, 'Administrator authentication failed.');
 
     if (rememberMe) {
       localStorage.setItem('skillconnect_token', data.token);
@@ -108,11 +118,7 @@ export const AuthProvider = ({ children }) => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ credential, role, profileData })
     });
-    const data = await res.json();
-
-    if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Google authentication failed.');
-    }
+    const data = await parseJsonResponse(res, 'Google authentication failed.');
 
     localStorage.setItem('skillconnect_token', data.token);
     setToken(data.token);
@@ -128,11 +134,7 @@ export const AuthProvider = ({ children }) => {
       headers: isFormData ? {} : { 'Content-Type': 'application/json' },
       body: isFormData ? formData : JSON.stringify(formData)
     });
-    const data = await res.json();
-
-    if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Customer registration failed.');
-    }
+    const data = await parseJsonResponse(res, 'Customer registration failed.');
 
     localStorage.setItem('skillconnect_token', data.token);
     setToken(data.token);
@@ -148,11 +150,7 @@ export const AuthProvider = ({ children }) => {
       headers: isFormData ? {} : { 'Content-Type': 'application/json' },
       body: isFormData ? formData : JSON.stringify(formData)
     });
-    const data = await res.json();
-
-    if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Service provider registration failed.');
-    }
+    const data = await parseJsonResponse(res, 'Service provider registration failed.');
 
     localStorage.setItem('skillconnect_token', data.token);
     setToken(data.token);

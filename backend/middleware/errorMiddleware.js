@@ -25,6 +25,14 @@ const errorHandler = (err, req, res, next) => {
     return res.status(400).json({ success: false, message });
   }
 
+  // Multer upload error
+  if (err.name === 'MulterError') {
+    const message = err.code === 'LIMIT_FILE_SIZE'
+      ? 'Uploaded file is too large. Maximum allowed size is 10MB.'
+      : err.message || 'File upload failed.';
+    return res.status(400).json({ success: false, message });
+  }
+
   res.status(error.statusCode || 500).json({
     success: false,
     message: error.message || 'Internal Server Error'
