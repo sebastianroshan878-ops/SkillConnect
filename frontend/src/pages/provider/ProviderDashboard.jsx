@@ -210,7 +210,7 @@ const ProviderDashboard = () => {
             />
             <StatCard
               title="Total Earnings"
-              value={`$${stats.totalEarnings}`}
+              value={`₹${stats.totalEarnings || 0}`}
               subtitle="Net payout total"
               icon={DollarSign}
               color="emerald"
@@ -258,7 +258,7 @@ const ProviderDashboard = () => {
                         <StatusBadge status={req.status} />
                         <span className="text-xs text-slate-300 dark:text-neutral-600">•</span>
                         <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                          Fee: ${req.totalAmount}
+                          Fee: ₹{req.providerAmount || req.totalAmount || 0}
                         </span>
                       </div>
 
@@ -275,12 +275,12 @@ const ProviderDashboard = () => {
                       )}
                     </div>
 
-                    {/* Booking Response Action Buttons */}
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      {req.status === 'pending' ? (
+                    {/* Booking Response Action Buttons (Uber Lifecycle) */}
+                    <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+                      {(req.status === 'REQUESTED' || req.status === 'pending') ? (
                         <>
                           <button
-                            onClick={() => handleBookingAction(req._id, 'accepted')}
+                            onClick={() => handleBookingAction(req._id, 'ACCEPTED')}
                             disabled={!isVerified}
                             title={!isVerified ? 'Verification required to accept bookings' : 'Accept Request'}
                             className={`px-4 py-2 rounded-full text-xs font-semibold transition flex items-center gap-1.5 ${
@@ -294,21 +294,50 @@ const ProviderDashboard = () => {
                           </button>
 
                           <button
-                            onClick={() => handleBookingAction(req._id, 'rejected')}
+                            onClick={() => handleBookingAction(req._id, 'REJECTED')}
                             className="px-3.5 py-2 rounded-full text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 transition flex items-center gap-1"
                           >
                             <X className="w-3.5 h-3.5" />
                             Decline
                           </button>
                         </>
-                      ) : req.status === 'accepted' ? (
+                      ) : ['ACCEPTED', 'accepted', 'PROVIDER_ON_THE_WAY', 'ARRIVED'].includes(req.status) ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {(req.status === 'ACCEPTED' || req.status === 'accepted') && (
+                            <button
+                              onClick={() => handleBookingAction(req._id, 'PROVIDER_ON_THE_WAY')}
+                              className="px-3.5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-full text-xs font-semibold shadow-apple-sm transition"
+                            >
+                              Start Journey
+                            </button>
+                          )}
+                          {req.status === 'PROVIDER_ON_THE_WAY' && (
+                            <button
+                              onClick={() => handleBookingAction(req._id, 'ARRIVED')}
+                              className="px-3.5 py-2 bg-cyan-600 hover:bg-cyan-700 text-white rounded-full text-xs font-semibold shadow-apple-sm transition"
+                            >
+                              Mark Arrived
+                            </button>
+                          )}
+                          <Link
+                            to="/provider/bookings"
+                            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-xs font-semibold shadow-apple-sm transition flex items-center gap-1.5"
+                          >
+                            Enter Customer OTP &rarr;
+                          </Link>
+                        </div>
+                      ) : ['OTP_VERIFIED', 'WORK_STARTED', 'in_progress'].includes(req.status) ? (
                         <button
-                          onClick={() => handleBookingAction(req._id, 'completed')}
+                          onClick={() => handleBookingAction(req._id, 'WORK_COMPLETED')}
                           className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full text-xs font-semibold shadow-apple-sm transition flex items-center gap-1.5"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           Mark Completed
                         </button>
+                      ) : ['WORK_COMPLETED', 'CUSTOMER_CONFIRMED', 'PAYMENT_PENDING'].includes(req.status) ? (
+                        <span className="text-xs font-semibold text-amber-500">Awaiting Payment</span>
+                      ) : ['COMPLETED', 'PAYMENT_SUCCESSFUL', 'completed'].includes(req.status) ? (
+                        <span className="text-xs font-semibold text-emerald-500">Settled & Completed</span>
                       ) : (
                         <span className="text-xs font-semibold text-slate-400 dark:text-neutral-500">Archived</span>
                       )}

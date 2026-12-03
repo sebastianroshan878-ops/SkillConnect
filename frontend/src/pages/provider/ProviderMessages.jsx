@@ -198,24 +198,38 @@ const ProviderMessages = () => {
     setRecordSeconds(0);
   };
 
-  // Real-time automatic message polling every 3.5 seconds
+  // Real-time automatic incremental message polling (zero duplicates, pauses when tab hidden)
+  const lastMsgTimestampRef = useRef(null);
+  useEffect(() => {
+    lastMsgTimestampRef.current = messages.length > 0 ? messages[messages.length - 1]?.createdAt : null;
+  }, [messages]);
+
   useEffect(() => {
     if (!selectedThread) return;
     const interval = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
       const pId = selectedThread.partnerId || selectedThread.otherUser?._id;
-      const endpoint = selectedThread.bookingId
+      const baseEndpoint = selectedThread.bookingId
         ? `/api/messages/${selectedThread.bookingId}`
         : `/api/messages/thread/${pId}`;
+      const afterQuery = lastMsgTimestampRef.current
+        ? `?after=${encodeURIComponent(lastMsgTimestampRef.current)}`
+        : '';
 
-      fetch(endpoint, { headers: { Authorization: `Bearer ${token}` } })
+      fetch(`${baseEndpoint}${afterQuery}`, { headers: { Authorization: `Bearer ${token}` } })
         .then((res) => res.json())
         .then((data) => {
-          if (data.success && Array.isArray(data.messages)) {
-            setMessages(data.messages);
+          if (data.success && Array.isArray(data.messages) && data.messages.length > 0) {
+            setMessages((prev) => {
+              if (!data.incremental) return data.messages;
+              const existingIds = new Set(prev.map((m) => String(m._id)));
+              const fresh = data.messages.filter((m) => !existingIds.has(String(m._id)));
+              return fresh.length > 0 ? [...prev, ...fresh] : prev;
+            });
           }
         })
         .catch(() => {});
-    }, 3500);
+    }, 2500);
 
     return () => clearInterval(interval);
   }, [selectedThread, token]);
@@ -251,7 +265,10 @@ const ProviderMessages = () => {
       });
       const data = await res.json();
       if (data.success && data.message) {
-        setMessages((prev) => [...prev, data.message]);
+        setMessages((prev) => {
+          const exists = prev.some((m) => String(m._id) === String(data.message._id));
+          return exists ? prev : [...prev, data.message];
+        });
         setNewMessage('');
         cancelVoiceRecording();
       } else {
@@ -293,7 +310,10 @@ const ProviderMessages = () => {
       });
       const data = await res.json();
       if (data.success && data.message) {
-        setMessages((prev) => [...prev, data.message]);
+        setMessages((prev) => {
+          const exists = prev.some((m) => String(m._id) === String(data.message._id));
+          return exists ? prev : [...prev, data.message];
+        });
         setQuoteModalOpen(false);
         setQuoteNotes('');
       } else {

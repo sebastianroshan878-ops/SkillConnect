@@ -52,6 +52,10 @@ const documentSchema = new mongoose.Schema(
       type: String,
       required: true
     },
+    fileData: {
+      type: Buffer,
+      select: false
+    },
     magicBytesValidated: {
       type: Boolean,
       default: false

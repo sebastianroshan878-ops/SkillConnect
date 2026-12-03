@@ -86,7 +86,7 @@ const uploadDocument = async (req, res) => {
       initialStatus = 'under_manual_review'; // High alert for admin
     }
 
-    // 5. Create Document record
+    // 5. Create Document record (persisting binary buffer in MongoDB for cloud/serverless durability)
     const document = await Document.create({
       owner: req.user._id,
       documentType,
@@ -97,6 +97,7 @@ const uploadDocument = async (req, res) => {
       mimeType,
       fileSize: fileBuffer.length,
       fileHash,
+      fileData: fileBuffer,
       magicBytesValidated: true,
       isPrivate: true,
       status: initialStatus,
@@ -224,29 +225,38 @@ const viewDocument = async (req, res) => {
       });
     }
 
-    // Check file on disk
+    // Check file on disk first, then fallback to MongoDB StoredFile / Document.fileData
     const filePath = document.storagePath;
-    if (!fs.existsSync(filePath)) {
-      return res.status(404).json({ success: false, message: 'Document file not found in secure storage.' });
-    }
-
-    // Set privacy and security response headers
-    res.setHeader('Content-Type', document.mimeType);
-    res.setHeader('Content-Disposition', `inline; filename="${path.basename(document.originalFilename)}"`);
+    res.setHeader('Content-Type', document.mimeType || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `inline; filename="${path.basename(document.originalFilename || document.storageFilename)}"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
 
-    // Stream file
-    const stream = fs.createReadStream(filePath);
-    stream.on('error', (err) => {
-      console.error('[Document Stream Error]:', err);
-      if (!res.headersSent) {
-        res.status(500).json({ success: false, message: 'Error streaming document.' });
-      }
-    });
-    return stream.pipe(res);
+    if (filePath && fs.existsSync(filePath)) {
+      const stream = fs.createReadStream(filePath);
+      stream.on('error', (err) => {
+        console.error('[Document Stream Error]:', err);
+        if (!res.headersSent) {
+          res.status(500).json({ success: false, message: 'Error streaming document.' });
+        }
+      });
+      return stream.pipe(res);
+    }
+
+    // Fallback: load persistent binary stored in MongoDB
+    const { getFileBuffer } = require('../utils/fileStorageHelper');
+    const docWithData = await Document.findById(document._id).select('+fileData');
+    if (docWithData && docWithData.fileData) {
+      return res.send(docWithData.fileData);
+    }
+    const stored = await getFileBuffer(document.storageFilename, []);
+    if (stored && stored.buffer) {
+      return res.send(stored.buffer);
+    }
+
+    return res.status(404).json({ success: false, message: 'Document file not found in storage.' });
   } catch (error) {
     console.error('[View Document Error]:', error);
     return res.status(500).json({ success: false, message: 'Server error viewing document.' });

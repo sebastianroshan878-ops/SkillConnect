@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import Sidebar from '../../components/Sidebar';
@@ -15,7 +15,9 @@ import {
   Loader2,
   AlertCircle,
   ShieldCheck,
-  KeyRound
+  KeyRound,
+  Navigation,
+  Radio
 } from 'lucide-react';
 
 const ProviderBookings = () => {
@@ -23,14 +25,22 @@ const ProviderBookings = () => {
   const location = useLocation();
 
   // Determine initial filter based on route
-  let initialFilter = 'all';
-  if (location.pathname.includes('active-jobs')) initialFilter = 'active';
-  if (location.pathname.includes('completed-jobs')) initialFilter = 'completed';
+  const resolveRouteFilter = (pathname) => {
+    if (pathname.includes('active-jobs')) return 'active';
+    if (pathname.includes('completed-jobs')) return 'completed';
+    return 'all';
+  };
 
   const [bookings, setBookings] = useState([]);
-  const [filter, setFilter] = useState(initialFilter);
+  const [filter, setFilter] = useState(() => resolveRouteFilter(location.pathname));
   const [loading, setLoading] = useState(true);
   const [actionMessage, setActionMessage] = useState('');
+  const [gpsStatus, setGpsStatus] = useState(''); // '', 'active', 'denied', 'unsupported'
+
+  // Inline OTP inputs per booking ID
+  const [inlineOtps, setInlineOtps] = useState({});
+  const [inlineOtpErrors, setInlineOtpErrors] = useState({});
+  const [inlineOtpLoading, setInlineOtpLoading] = useState({});
 
   // OTP Verification Modal
   const [otpModalOpen, setOtpModalOpen] = useState(false);
@@ -40,8 +50,14 @@ const ProviderBookings = () => {
   const [otpSubmitting, setOtpSubmitting] = useState(false);
   const [otpError, setOtpError] = useState('');
 
-  const fetchBookings = () => {
-    setLoading(true);
+  const lastGpsSentRef = useRef(0);
+
+  useEffect(() => {
+    setFilter(resolveRouteFilter(location.pathname));
+  }, [location.pathname]);
+
+  const fetchBookings = (silent = false) => {
+    if (!silent) setLoading(true);
     const url = `/api/provider/bookings${filter !== 'all' ? `?status=${filter}` : ''}`;
     fetch(url, { headers: { Authorization: `Bearer ${token}` } })
       .then((res) => res.json())
@@ -51,12 +67,61 @@ const ProviderBookings = () => {
         }
       })
       .catch((err) => console.error(err))
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!silent) setLoading(false);
+      });
   };
 
   useEffect(() => {
     fetchBookings();
   }, [filter]);
+
+  // Real-time Browser GPS Broadcaster while provider has active PROVIDER_ON_THE_WAY booking(s)
+  useEffect(() => {
+    const onTheWayBookings = bookings.filter((b) => b.status === 'PROVIDER_ON_THE_WAY');
+    if (onTheWayBookings.length === 0) {
+      setGpsStatus('');
+      return;
+    }
+
+    if (!navigator.geolocation) {
+      setGpsStatus('unsupported');
+      return;
+    }
+
+    const sendCoords = (pos) => {
+      const now = Date.now();
+      if (now - lastGpsSentRef.current < 4500) return;
+      lastGpsSentRef.current = now;
+      setGpsStatus('active');
+
+      const { latitude, longitude, heading } = pos.coords;
+      onTheWayBookings.forEach((b) => {
+        fetch(`/api/provider/bookings/${b._id}/location`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({
+            latitude,
+            longitude,
+            heading: heading || 0
+          })
+        }).catch(() => {});
+      });
+    };
+
+    const watchId = navigator.geolocation.watchPosition(
+      sendCoords,
+      () => setGpsStatus('denied'),
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [bookings.map((b) => `${b._id}:${b.status}`).join(','), token]);
 
   const openOtpModal = (booking, type = 'arrival') => {
     setSelectedBookingForOtp(booking);
@@ -64,6 +129,42 @@ const ProviderBookings = () => {
     setOtpInput('');
     setOtpError('');
     setOtpModalOpen(true);
+  };
+
+  const handleInlineVerifyOtp = async (bookingId) => {
+    const code = (inlineOtps[bookingId] || '').trim();
+    if (code.length !== 6) {
+      setInlineOtpErrors((prev) => ({
+        ...prev,
+        [bookingId]: 'Enter the 6-digit OTP code shown on the customer\'s screen.'
+      }));
+      return;
+    }
+
+    setInlineOtpLoading((prev) => ({ ...prev, [bookingId]: true }));
+    setInlineOtpErrors((prev) => ({ ...prev, [bookingId]: '' }));
+    setActionMessage('');
+
+    try {
+      const res = await fetch(`/api/provider/bookings/${bookingId}/verify-service-otp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ otp: code, serviceOtp: code })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'OTP verification failed');
+
+      setInlineOtps((prev) => ({ ...prev, [bookingId]: '' }));
+      setActionMessage(data.message || 'Customer OTP verified! Work has started.');
+      fetchBookings(true);
+    } catch (err) {
+      setInlineOtpErrors((prev) => ({ ...prev, [bookingId]: err.message }));
+    } finally {
+      setInlineOtpLoading((prev) => ({ ...prev, [bookingId]: false }));
+    }
   };
 
   const handleVerifyOtp = async (e) => {
@@ -79,7 +180,7 @@ const ProviderBookings = () => {
       const endpoint = otpType === 'arrival'
         ? `/api/provider/bookings/${selectedBookingForOtp._id}/verify-service-otp`
         : `/api/provider/bookings/${selectedBookingForOtp._id}/complete-with-otp`;
-      
+
       const payload = {
         otp: otpInput.trim(),
         serviceOtp: otpInput.trim(),
@@ -99,7 +200,7 @@ const ProviderBookings = () => {
 
       setOtpModalOpen(false);
       setActionMessage(data.message || 'OTP verified successfully!');
-      fetchBookings();
+      fetchBookings(true);
     } catch (err) {
       setOtpError(err.message);
     } finally {
@@ -107,23 +208,42 @@ const ProviderBookings = () => {
     }
   };
 
+  const getCurrentGpsOnce = () =>
+    new Promise((resolve) => {
+      if (!navigator.geolocation) return resolve(null);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+        () => resolve(null),
+        { enableHighAccuracy: true, timeout: 3500 }
+      );
+    });
+
   const handleUpdateStatus = async (bookingId, status) => {
     setActionMessage('');
     try {
+      const bodyPayload = { status };
+      if (status === 'PROVIDER_ON_THE_WAY') {
+        const coords = await getCurrentGpsOnce();
+        if (coords) {
+          bodyPayload.latitude = coords.latitude;
+          bodyPayload.longitude = coords.longitude;
+        }
+      }
+
       const res = await fetch(`/api/provider/bookings/${bookingId}/status`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({ status })
+        body: JSON.stringify(bodyPayload)
       });
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.message || 'Action failed');
       }
-      setActionMessage(`Booking updated to ${status}.`);
-      fetchBookings();
+      setActionMessage(`Booking updated to ${status.replace(/_/g, ' ')}.`);
+      fetchBookings(true);
     } catch (err) {
       alert(err.message);
     }
@@ -233,6 +353,65 @@ const ProviderBookings = () => {
                       <p className="text-xs text-slate-400 italic mt-3 bg-slate-900 p-2.5 rounded-xl border border-slate-800">
                         Client instructions: "{b.notes}"
                       </p>
+                    )}
+
+                    {/* Dedicated Inline OTP Verification Box for Accepted / On-The-Way / Arrived Bookings */}
+                    {['ACCEPTED', 'PROVIDER_ON_THE_WAY', 'ARRIVED', 'accepted'].includes(b.status) && !b.isServiceOtpVerified && (
+                      <div className="mt-4 p-4 rounded-2xl bg-blue-950/35 border border-blue-500/40 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-blue-300 flex items-center gap-1.5">
+                            <KeyRound className="w-4 h-4 text-blue-400" />
+                            Customer Arrival OTP Verification
+                          </span>
+                          {b.status === 'PROVIDER_ON_THE_WAY' && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                              <Radio className="w-3 h-3 animate-pulse" />
+                              {gpsStatus === 'active'
+                                ? 'Live GPS Sharing Active'
+                                : gpsStatus === 'denied'
+                                ? 'Enable Browser GPS'
+                                : 'En Route'}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-300">
+                          Ask the customer for the 6-digit arrival OTP shown on their booking screen, enter it below, and verify to begin work.
+                        </p>
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                          <input
+                            type="text"
+                            maxLength={6}
+                            value={inlineOtps[b._id] || ''}
+                            onChange={(e) => {
+                              const val = e.target.value.replace(/\D/g, '');
+                              setInlineOtps((prev) => ({ ...prev, [b._id]: val }));
+                            }}
+                            placeholder="Enter 6-digit OTP"
+                            className="px-3.5 py-2 rounded-xl border border-slate-700 bg-slate-900 text-white text-sm font-mono tracking-widest text-center sm:w-44 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                          <button
+                            type="button"
+                            disabled={inlineOtpLoading[b._id] || (inlineOtps[b._id] || '').length !== 6}
+                            onClick={() => handleInlineVerifyOtp(b._id)}
+                            className="px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow"
+                          >
+                            {inlineOtpLoading[b._id] ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <>
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                Verify OTP & Start Service
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        {inlineOtpErrors[b._id] && (
+                          <div className="text-xs text-rose-300 flex items-center gap-1.5 pt-1">
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span>{inlineOtpErrors[b._id]}</span>
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
 

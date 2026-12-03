@@ -110,9 +110,28 @@ if (process.env.NODE_ENV === 'development') {
   app.use(morgan('dev'));
 }
 
-// Serve uploaded media statically (supports both active /tmp on Vercel and local /uploads)
+// Serve uploaded media statically (supports both active /tmp on Vercel, local /uploads, and MongoDB fallback)
 app.use('/uploads', express.static(upload.ensureUploadsDir()));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.get('/uploads/:filename', async (req, res) => {
+  try {
+    await connectDB();
+    const { getFileBuffer } = require('./utils/fileStorageHelper');
+    const cleanFilename = path.basename(req.params.filename || '');
+    const stored = await getFileBuffer(cleanFilename, [
+      path.join(upload.ensureUploadsDir(), cleanFilename),
+      path.join(__dirname, 'uploads', cleanFilename)
+    ]);
+    if (!stored || !stored.buffer) {
+      return res.status(404).json({ success: false, message: 'Uploaded file not found.' });
+    }
+    res.setHeader('Content-Type', stored.mimeType || 'application/octet-stream');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.send(stored.buffer);
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Failed to retrieve file.' });
+  }
+});
 
 // Health check endpoint (does not fail if DB is still connecting, reports live state)
 app.get('/api/health', async (req, res) => {
@@ -225,6 +244,31 @@ app.use('/api/messages', require('./routes/messageRoutes'));
 // Public Multilingual AI Chatbot endpoint
 const { handleChatbotQuery } = require('./controllers/chatbotController');
 app.post('/api/chatbot', handleChatbotQuery);
+
+// Shared Authenticated Real-Time Notifications endpoints (Customer, Provider, Admin)
+const { protect } = require('./middleware/authMiddleware');
+const Notification = require('./models/Notification');
+app.get('/api/notifications', protect, async (req, res) => {
+  try {
+    const notifications = await Notification.find({ recipient: req.user._id })
+      .sort({ createdAt: -1 })
+      .limit(15)
+      .lean();
+    const unreadCount = notifications.filter((n) => !n.isRead && !n.read).length;
+    res.status(200).json({ success: true, unreadCount, notifications });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.put('/api/notifications/read', protect, async (req, res) => {
+  try {
+    await Notification.updateMany({ recipient: req.user._id }, { isRead: true, read: true });
+    res.status(200).json({ success: true, message: 'All notifications marked as read.' });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
 
 // JSON 404 fallback for unmatched API routes
 app.use('/api', (req, res) => {

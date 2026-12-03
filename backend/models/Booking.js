@@ -192,7 +192,7 @@ const bookingSchema = new mongoose.Schema(
     },
     paymentMethod: {
       type: String,
-      enum: ['cash', 'card', 'upi', 'netbanking'],
+      enum: ['cash', 'card', 'upi', 'netbanking', 'gpay', 'DEMO_UPI', 'DEMO_GPAY', 'DEMO_CARD', 'DEMO_NETBANKING'],
       default: 'cash'
     },
     completedAt: {

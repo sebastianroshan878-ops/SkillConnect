@@ -11,6 +11,14 @@ const Favorite = require('../models/Favorite');
 const Message = require('../models/Message');
 const CommissionSetting = require('../models/CommissionSetting');
 const { calculateFare, calculateTransportationFare } = require('../utils/pricingEngine');
+const { persistFileToMongo } = require('../utils/fileStorageHelper');
+const { resolveCoordinates } = require('../utils/geoUtils');
+const {
+  PENDING_STATUSES,
+  ACTIVE_STATUSES,
+  COMPLETED_STATUSES,
+  buildBookingStatusQuery
+} = require('../utils/bookingStatus');
 
 // Helper to normalize strings for robust, case-insensitive, whitespace-tolerant matching
 function normalizeLocationString(str) {
@@ -177,9 +185,9 @@ exports.getCustomerDashboardStats = async (req, res, next) => {
     const customerId = req.user._id;
 
     const totalBookings = await Booking.countDocuments({ customer: customerId });
-    const pendingBookings = await Booking.countDocuments({ customer: customerId, status: 'pending' });
-    const acceptedBookings = await Booking.countDocuments({ customer: customerId, status: { $in: ['accepted', 'in_progress'] } });
-    const completedBookings = await Booking.countDocuments({ customer: customerId, status: 'completed' });
+    const pendingBookings = await Booking.countDocuments({ customer: customerId, status: { $in: PENDING_STATUSES } });
+    const acceptedBookings = await Booking.countDocuments({ customer: customerId, status: { $in: ACTIVE_STATUSES } });
+    const completedBookings = await Booking.countDocuments({ customer: customerId, status: { $in: COMPLETED_STATUSES } });
 
     const recentBookings = await Booking.find({ customer: customerId })
       .sort({ createdAt: -1 })
@@ -697,7 +705,7 @@ exports.getProviderDetails = async (req, res, next) => {
     }
 
     const providerUserId = profile.user._id;
-    const completedJobs = await Booking.countDocuments({ provider: providerUserId, status: 'completed' });
+    const completedJobs = await Booking.countDocuments({ provider: providerUserId, status: { $in: COMPLETED_STATUSES } });
     const reviews = await Review.find({ provider: providerUserId, moderationStatus: 'approved' })
       .populate('customer', 'name avatar')
       .sort({ createdAt: -1 });
@@ -771,12 +779,13 @@ exports.getCustomerBookings = async (req, res, next) => {
     const { status } = req.query;
     let query = { customer: req.user._id };
 
-    if (status && status !== 'all') {
-      query.status = status;
+    const statusCondition = buildBookingStatusQuery(status);
+    if (statusCondition) {
+      query.status = statusCondition;
     }
 
     const bookings = await Booking.find(query)
-      .populate('provider', 'name email phone avatar address')
+      .populate('provider', 'name email phone avatar address location')
       .populate('service', 'title price priceUnit')
       .populate('category', 'name icon pricingModel')
       .sort({ createdAt: -1 });
@@ -872,7 +881,7 @@ exports.createBooking = async (req, res, next) => {
       provider: finalProviderUserId,
       bookingDate: { $gte: bookingDayStart, $lte: bookingDayEnd },
       timeSlot: timeSlot || '10:00 AM',
-      status: { $in: ['accepted', 'in_progress', 'confirmed'] }
+      status: { $in: ['ACCEPTED', 'PROVIDER_ON_THE_WAY', 'ARRIVED', 'WORK_STARTED', 'accepted', 'in_progress', 'confirmed'] }
     });
 
     if (conflictingBooking) {
@@ -933,12 +942,31 @@ exports.createBooking = async (req, res, next) => {
       platformFee
     });
 
-    // Reference images
+    // Reference images (persisted in MongoDB StoredFile for serverless durability)
     let refImages = [];
     if (req.files && Array.isArray(req.files)) {
       refImages = req.files.map((f) => ({ url: `/uploads/${f.filename}`, filename: f.originalname }));
+      await Promise.all(
+        req.files.map((f) => persistFileToMongo({ file: f, owner: req.user._id, category: 'booking_ref', isPrivate: false }))
+      );
     } else if (req.body.referenceImages && Array.isArray(req.body.referenceImages)) {
       refImages = req.body.referenceImages;
+    }
+
+    // Resolve real customer pickup coordinates when supplied or from user profile/city
+    let resolvedPickupCoords = [];
+    if (Array.isArray(req.body.pickupCoords) && req.body.pickupCoords.length === 2) {
+      resolvedPickupCoords = [Number(req.body.pickupCoords[0]), Number(req.body.pickupCoords[1])];
+    } else if (req.body.customerLng && req.body.customerLat) {
+      resolvedPickupCoords = [Number(req.body.customerLng), Number(req.body.customerLat)];
+    } else if (req.user.location?.coordinates?.length === 2 && (req.user.location.coordinates[0] !== 0 || req.user.location.coordinates[1] !== 0)) {
+      resolvedPickupCoords = req.user.location.coordinates;
+    } else {
+      const addr = serviceAddress || req.user.address || {};
+      const geocoded = await resolveCoordinates({ city: addr.city || '', district: addr.district || '', state: addr.state || '' });
+      if (geocoded && geocoded.length === 2) {
+        resolvedPickupCoords = geocoded;
+      }
     }
 
     const booking = await Booking.create({
@@ -962,11 +990,20 @@ exports.createBooking = async (req, res, next) => {
       routeDetails: {
         pickupAddress: req.body.pickupAddress || '',
         dropoffAddress: req.body.dropoffAddress || '',
+        pickupCoords: resolvedPickupCoords,
         routeDistanceKm: distanceKm
       },
       pricingBreakdown: pricingCalc,
-      status: 'pending',
-      paymentStatus: 'pending'
+      status: 'REQUESTED',
+      paymentStatus: 'pending',
+      statusHistory: [
+        {
+          status: 'REQUESTED',
+          changedBy: req.user._id,
+          note: 'Booking requested by customer.',
+          timestamp: new Date()
+        }
+      ]
     });
 
     // Notify Provider
@@ -1248,14 +1285,14 @@ exports.simulateDemoPayment = async (req, res, next) => {
   }
 };
 
-// @desc    Get live tracking and status details for customer
+// @desc    Get live tracking and status details for customer (Real coordinates & Haversine ETA)
 // @route   GET /api/customer/bookings/:id/track
 // @access  Private (Customer or Provider)
 exports.getLiveTracking = async (req, res, next) => {
   try {
     const booking = await Booking.findById(req.params.id)
-      .populate('provider', 'name avatar phone privacySettings')
-      .populate('customer', 'name avatar phone');
+      .populate('provider', 'name avatar phone privacySettings location address')
+      .populate('customer', 'name avatar phone location address');
 
     if (!booking) {
       return res.status(404).json({ success: false, message: 'Booking not found.' });
@@ -1270,19 +1307,41 @@ exports.getLiveTracking = async (req, res, next) => {
     }
 
     let customerCoords = null;
-    if (booking.routeDetails?.pickupCoords?.length === 2) {
+    if (booking.routeDetails?.pickupCoords?.length === 2 && (booking.routeDetails.pickupCoords[0] !== 0 || booking.routeDetails.pickupCoords[1] !== 0)) {
       customerCoords = booking.routeDetails.pickupCoords;
+    } else if (booking.customer?.location?.coordinates?.length === 2 && (booking.customer.location.coordinates[0] !== 0 || booking.customer.location.coordinates[1] !== 0)) {
+      customerCoords = booking.customer.location.coordinates;
     } else if (booking.customer?.address?.location?.coordinates?.length === 2) {
       customerCoords = booking.customer.address.location.coordinates;
+    } else if (booking.serviceAddress?.city) {
+      customerCoords = await resolveCoordinates({
+        city: booking.serviceAddress.city || '',
+        district: booking.serviceAddress.district || '',
+        state: booking.serviceAddress.state || ''
+      });
     }
 
-    let providerCoords = null;
-    if (booking.providerLocation?.latitude && booking.providerLocation?.longitude) {
-      providerCoords = [booking.providerLocation.longitude, booking.providerLocation.latitude];
-    } else {
+    let providerLat = booking.providerLocation?.latitude ?? null;
+    let providerLng = booking.providerLocation?.longitude ?? null;
+    let hasLiveGps = Boolean(providerLat && providerLng && booking.providerLocation?.isTrackingActive);
+
+    if (providerLat === null || providerLng === null) {
       const provProfile = await ProviderProfile.findOne({ user: booking.provider._id }).lean();
-      if (provProfile?.serviceLocation?.location?.coordinates?.length === 2) {
-        providerCoords = provProfile.serviceLocation.location.coordinates;
+      if (provProfile?.serviceLocation?.location?.coordinates?.length === 2 &&
+          (provProfile.serviceLocation.location.coordinates[0] !== 0 || provProfile.serviceLocation.location.coordinates[1] !== 0)) {
+        providerLng = provProfile.serviceLocation.location.coordinates[0];
+        providerLat = provProfile.serviceLocation.location.coordinates[1];
+      }
+    }
+
+    let distanceKm = null;
+    let etaMinutes = booking.providerLocation?.etaMinutes || null;
+    if (providerLat !== null && providerLng !== null && customerCoords?.length === 2) {
+      distanceKm = haversineDistance(providerLat, providerLng, customerCoords[1], customerCoords[0]);
+      if (distanceKm !== null) {
+        etaMinutes = booking.status === 'ARRIVED'
+          ? 0
+          : (distanceKm <= 0.1 ? 1 : Math.max(1, Math.round((distanceKm / 28) * 60)));
       }
     }
 
@@ -1296,7 +1355,9 @@ exports.getLiveTracking = async (req, res, next) => {
       provider: {
         name: booking.provider.name,
         avatar: booking.provider.avatar,
-        phone: booking.provider.privacySettings?.showPhoneToClients ? booking.provider.phone : null
+        phone: (booking.provider.privacySettings?.showPhoneToClients || ['ACCEPTED', 'PROVIDER_ON_THE_WAY', 'ARRIVED', 'WORK_STARTED'].includes(booking.status))
+          ? booking.provider.phone
+          : null
       },
       customer: {
         name: booking.customer.name,
@@ -1304,11 +1365,13 @@ exports.getLiveTracking = async (req, res, next) => {
       },
       arrivalOtp: isCustomer ? (booking.startOtp?.plainCode || booking.serviceOtp) : '******',
       providerLocation: {
-        latitude: booking.providerLocation?.latitude || 11.9920,
-        longitude: booking.providerLocation?.longitude || 75.6150,
-        etaMinutes: booking.providerLocation?.etaMinutes || 12,
+        latitude: providerLat,
+        longitude: providerLng,
+        etaMinutes: booking.status === 'ARRIVED' ? 0 : etaMinutes,
+        distanceKm,
+        hasLiveGps,
         isTrackingActive: Boolean(booking.providerLocation?.isTrackingActive),
-        lastUpdated: booking.providerLocation?.lastUpdated || new Date()
+        lastUpdated: booking.providerLocation?.lastUpdated || null
       },
       customerCoordinates: customerCoords,
       statusHistory: booking.statusHistory,

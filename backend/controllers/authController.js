@@ -12,6 +12,7 @@ const AdminActivityLog = require('../models/AdminActivityLog');
 const { resolveCoordinates } = require('../utils/geoUtils');
 const { maskIdentityNumber } = require('../services/kycVerificationService');
 const uploadMiddleware = require('../middleware/uploadMiddleware');
+const { persistFileToMongo } = require('../utils/fileStorageHelper');
 
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID || '');
 
@@ -90,7 +91,11 @@ exports.registerCustomer = async (req, res, next) => {
     }
 
     // Avatar from file if uploaded
-    const avatar = req.file ? `/uploads/${req.file.filename}` : '';
+    let avatar = '';
+    if (req.file) {
+      avatar = `/uploads/${req.file.filename}`;
+      await persistFileToMongo({ file: req.file, category: 'avatar', isPrivate: false });
+    }
 
     // Resolve geographic coordinates
     const coords = await resolveCoordinates({
@@ -287,24 +292,34 @@ exports.registerProvider = async (req, res, next) => {
     if (req.files) {
       if (req.files.avatar && req.files.avatar[0]) {
         avatarUrl = `/uploads/${req.files.avatar[0].filename}`;
+        await persistFileToMongo({ file: req.files.avatar[0], category: 'avatar', isPrivate: false });
       }
       if (req.files.resume && req.files.resume[0]) {
         resumeFile = req.files.resume[0];
+        await persistFileToMongo({ file: resumeFile, category: 'resume', isPrivate: true });
       }
       if (req.files.governmentIdFront && req.files.governmentIdFront[0]) {
         govtIdFrontFile = req.files.governmentIdFront[0];
+        await persistFileToMongo({ file: govtIdFrontFile, category: 'govt_id', isPrivate: true });
       }
       if (req.files.governmentIdBack && req.files.governmentIdBack[0]) {
         govtIdBackFile = req.files.governmentIdBack[0];
+        await persistFileToMongo({ file: govtIdBackFile, category: 'govt_id', isPrivate: true });
       }
       if (req.files.portfolio) {
         portfolioImages = req.files.portfolio.map((f) => `/uploads/${f.filename}`);
+        await Promise.all(
+          req.files.portfolio.map((f) => persistFileToMongo({ file: f, category: 'portfolio', isPrivate: false }))
+        );
       }
       if (req.files.documents) {
         verificationDocs = req.files.documents.map((f) => ({
           name: f.originalname,
           url: `/uploads/${f.filename}`
         }));
+        await Promise.all(
+          req.files.documents.map((f) => persistFileToMongo({ file: f, category: 'document', isPrivate: true }))
+        );
       }
     }
 
@@ -433,10 +448,11 @@ exports.registerProvider = async (req, res, next) => {
       const rUrl = `/uploads/${resumeFile.filename}`;
       const baseUploadsDir = uploadMiddleware.uploadsDir || path.join(__dirname, '..', 'uploads');
       const filePath = resumeFile.path || path.join(baseUploadsDir, resumeFile.filename);
+      let fileBuf = null;
       let fHash = '';
       try {
         if (fs.existsSync(filePath)) {
-          const fileBuf = fs.readFileSync(filePath);
+          fileBuf = fs.readFileSync(filePath);
           fHash = crypto.createHash('sha256').update(fileBuf).digest('hex');
         } else {
           fHash = crypto.createHash('sha256').update(resumeFile.filename).digest('hex');
@@ -455,6 +471,7 @@ exports.registerProvider = async (req, res, next) => {
         mimeType: resumeFile.mimetype || 'application/pdf',
         fileSize: resumeFile.size || 1024,
         fileHash: fHash,
+        ...(fileBuf ? { fileData: fileBuf } : {}),
         magicBytesValidated: true,
         isPrivate: true,
         status: 'pending_review'
@@ -1261,6 +1278,7 @@ exports.updateProfile = async (req, res, next) => {
 
     if (req.file) {
       user.avatar = `/uploads/${req.file.filename}`;
+      await persistFileToMongo({ file: req.file, owner: user._id, category: 'avatar', isPrivate: false });
     }
 
     await user.save();

@@ -2,23 +2,25 @@ const Message = require('../models/Message');
 const User = require('../models/User');
 const Booking = require('../models/Booking');
 const Notification = require('../models/Notification');
+const { persistFileToMongo } = require('../utils/fileStorageHelper');
 
-// @desc    Get conversation messages for a specific booking
+// @desc    Get conversation messages for a specific booking (supports incremental ?after=ISO)
 // @route   GET /api/messages/:bookingId
 // @access  Private (Customer or Provider involved in the booking)
 exports.getMessages = async (req, res, next) => {
   try {
     const { bookingId } = req.params;
+    const { after, limit = 100 } = req.query;
     const currentUserId = req.user._id;
 
     if (!bookingId || bookingId === 'undefined') {
       return res.status(400).json({ success: false, message: 'Valid booking ID is required.' });
     }
 
-    // Check authorization for booking
     const booking = await Booking.findById(bookingId)
       .populate('customer', 'name avatar role phone privacySettings')
-      .populate('provider', 'name avatar role phone privacySettings');
+      .populate('provider', 'name avatar role phone privacySettings')
+      .lean();
 
     if (!booking) {
       return res.status(404).json({ success: false, message: 'Booking not found.' });
@@ -35,21 +37,30 @@ exports.getMessages = async (req, res, next) => {
       });
     }
 
-    const isChatActive = true; // Always allow communication for real marketplace transparency
+    const msgFilter = { booking: bookingId };
+    if (after) {
+      const afterDate = new Date(after);
+      if (!isNaN(afterDate.getTime())) {
+        msgFilter.createdAt = { $gt: afterDate };
+      }
+    }
 
-    const messages = await Message.find({ booking: bookingId })
-      .populate('sender', 'name avatar role')
-      .populate('recipient', 'name avatar role')
-      .sort({ createdAt: 1 });
-
-    // Mark unread messages destined for current user as read
-    await Message.updateMany(
-      { booking: bookingId, recipient: currentUserId, read: false },
-      { read: true }
-    );
+    const [messages] = await Promise.all([
+      Message.find(msgFilter)
+        .populate('sender', 'name avatar role')
+        .populate('recipient', 'name avatar role')
+        .sort({ createdAt: 1 })
+        .limit(Math.min(Number(limit) || 100, 200))
+        .lean(),
+      Message.updateMany(
+        { booking: bookingId, recipient: currentUserId, read: false },
+        { read: true }
+      )
+    ]);
 
     res.status(200).json({
       success: true,
+      incremental: Boolean(after),
       booking: {
         id: booking._id,
         bookingNumber: booking.bookingNumber,
@@ -58,10 +69,10 @@ exports.getMessages = async (req, res, next) => {
         totalAmount: booking.totalAmount,
         providerAmount: booking.providerAmount,
         platformFee: booking.platformFee,
-        isChatActive,
+        isChatActive: true,
         otherUser: isCustomer ? booking.provider : booking.customer
       },
-      isChatActive,
+      isChatActive: true,
       messages
     });
   } catch (error) {
@@ -69,49 +80,59 @@ exports.getMessages = async (req, res, next) => {
   }
 };
 
-// @desc    Get direct message thread between current user and a specific partner (Pre-booking or Direct)
+// @desc    Get direct message thread between current user and a specific partner (supports ?after=ISO)
 // @route   GET /api/messages/thread/:partnerId
 // @access  Private
 exports.getThreadMessages = async (req, res, next) => {
   try {
     const { partnerId } = req.params;
+    const { after, limit = 100 } = req.query;
     const currentUserId = req.user._id;
 
-    const partner = await User.findById(partnerId).select('name avatar role phone privacySettings status isBanned');
-    if (!partner) {
-      return res.status(404).json({ success: false, message: 'User not found.' });
-    }
-
-    // Fetch all messages exchanged between current user and partner
-    const messages = await Message.find({
+    const msgFilter = {
       $or: [
         { sender: currentUserId, recipient: partnerId },
         { sender: partnerId, recipient: currentUserId }
       ]
-    })
-      .populate('sender', 'name avatar role')
-      .populate('recipient', 'name avatar role')
-      .sort({ createdAt: 1 });
+    };
+    if (after) {
+      const afterDate = new Date(after);
+      if (!isNaN(afterDate.getTime())) {
+        msgFilter.createdAt = { $gt: afterDate };
+      }
+    }
 
-    // Mark unread messages sent by partner as read
-    await Message.updateMany(
-      { sender: partnerId, recipient: currentUserId, read: false },
-      { read: true }
-    );
+    const [partner, messages, activeBooking] = await Promise.all([
+      User.findById(partnerId).select('name avatar role phone privacySettings status isBanned').lean(),
+      Message.find(msgFilter)
+        .populate('sender', 'name avatar role')
+        .populate('recipient', 'name avatar role')
+        .sort({ createdAt: 1 })
+        .limit(Math.min(Number(limit) || 100, 200))
+        .lean(),
+      Booking.findOne({
+        $or: [
+          { customer: currentUserId, provider: partnerId },
+          { customer: partnerId, provider: currentUserId }
+        ]
+      })
+        .sort({ createdAt: -1 })
+        .lean(),
+      Message.updateMany(
+        { sender: partnerId, recipient: currentUserId, read: false },
+        { read: true }
+      )
+    ]);
 
-    // Check for any active booking between these two users
-    const activeBooking = await Booking.findOne({
-      $or: [
-        { customer: currentUserId, provider: partnerId },
-        { customer: partnerId, provider: currentUserId }
-      ]
-    }).sort({ createdAt: -1 });
+    if (!partner) {
+      return res.status(404).json({ success: false, message: 'User not found.' });
+    }
 
-    // Determine phone visibility
     const canCall = Boolean(partner.privacySettings?.showPhoneToClients);
 
     res.status(200).json({
       success: true,
+      incremental: Boolean(after),
       partner: {
         _id: partner._id,
         name: partner.name,
@@ -190,6 +211,9 @@ exports.sendMessage = async (req, res, next) => {
           });
         }
       });
+      await Promise.all(
+        req.files.map((f) => persistFileToMongo({ file: f, owner: senderId, category: 'chat_media', isPrivate: false }))
+      );
     } else if (Array.isArray(attachments)) {
       parsedAttachments = attachments;
     }
@@ -319,78 +343,87 @@ exports.respondQuotation = async (req, res, next) => {
   }
 };
 
-// @desc    Get user's all active conversation threads (both pre-booking inquiries and booking chats)
+// @desc    Get user's all active conversation threads (optimized single-pass batched query)
 // @route   GET /api/messages/threads
 // @access  Private
 exports.getMessageThreads = async (req, res, next) => {
   try {
     const userId = req.user._id;
+    const userIdStr = String(userId);
 
-    // 1. Find all distinct partners the user has chatted with
-    const directMessages = await Message.find({
-      $or: [{ sender: userId }, { recipient: userId }]
-    }).sort({ createdAt: -1 });
+    const [recentMessages, userBookings] = await Promise.all([
+      Message.find({ $or: [{ sender: userId }, { recipient: userId }] })
+        .select('sender recipient content createdAt read')
+        .sort({ createdAt: -1 })
+        .limit(500)
+        .lean(),
+      Booking.find({ $or: [{ customer: userId }, { provider: userId }] })
+        .select('customer provider bookingNumber serviceTitle status createdAt')
+        .sort({ createdAt: -1 })
+        .limit(100)
+        .lean()
+    ]);
 
+    const lastMsgMap = new Map();
+    const unreadMap = new Map();
+    const latestBookingMap = new Map();
     const partnerIds = new Set();
-    directMessages.forEach((m) => {
-      const pId = String(m.sender) === String(userId) ? String(m.recipient) : String(m.sender);
+
+    for (const m of recentMessages) {
+      const sId = String(m.sender);
+      const rId = String(m.recipient);
+      const pId = sId === userIdStr ? rId : sId;
       partnerIds.add(pId);
-    });
+      if (!lastMsgMap.has(pId)) {
+        lastMsgMap.set(pId, m);
+      }
+      if (rId === userIdStr && !m.read) {
+        unreadMap.set(pId, (unreadMap.get(pId) || 0) + 1);
+      }
+    }
 
-    // 2. Also include users from active bookings
-    const bookings = await Booking.find({
-      $or: [{ customer: userId }, { provider: userId }]
-    });
-    bookings.forEach((b) => {
-      const pId = String(b.customer) === String(userId) ? String(b.provider) : String(b.customer);
+    for (const b of userBookings) {
+      const cId = String(b.customer);
+      const pId = cId === userIdStr ? String(b.provider) : cId;
       partnerIds.add(pId);
-    });
+      if (!latestBookingMap.has(pId)) {
+        latestBookingMap.set(pId, b);
+      }
+    }
 
-    // 3. Build rich thread summary for each conversation partner
-    const threads = await Promise.all(
-      Array.from(partnerIds).map(async (pId) => {
-        const partner = await User.findById(pId).select('name avatar role phone privacySettings');
-        if (!partner) return null;
+    const partnerList = Array.from(partnerIds);
+    const partners = partnerList.length
+      ? await User.find({ _id: { $in: partnerList } })
+          .select('name avatar role phone privacySettings')
+          .lean()
+      : [];
 
-        const lastMsg = await Message.findOne({
-          $or: [
-            { sender: userId, recipient: pId },
-            { sender: pId, recipient: userId }
-          ]
-        }).sort({ createdAt: -1 });
-
-        const unreadCount = await Message.countDocuments({
-          sender: pId,
-          recipient: userId,
-          read: false
-        });
-
-        const latestBooking = await Booking.findOne({
-          $or: [
-            { customer: userId, provider: pId },
-            { customer: pId, provider: userId }
-          ]
-        }).sort({ createdAt: -1 });
-
+    const threads = partners
+      .map((partner) => {
+        const pId = String(partner._id);
+        const lastMsg = lastMsgMap.get(pId);
+        const latestBooking = latestBookingMap.get(pId);
         return {
           partnerId: partner._id,
           otherUser: partner,
-          lastMessage: lastMsg ? lastMsg.content : (latestBooking ? `Booking #${latestBooking.bookingNumber} (${latestBooking.serviceTitle})` : 'New inquiry conversation'),
-          lastMessageAt: lastMsg ? lastMsg.createdAt : (latestBooking ? latestBooking.createdAt : new Date()),
-          unreadCount,
+          lastMessage: lastMsg
+            ? lastMsg.content
+            : latestBooking
+            ? `Booking #${latestBooking.bookingNumber} (${latestBooking.serviceTitle})`
+            : 'New inquiry conversation',
+          lastMessageAt: lastMsg ? lastMsg.createdAt : latestBooking ? latestBooking.createdAt : new Date(),
+          unreadCount: unreadMap.get(pId) || 0,
           isChatActive: true,
           bookingId: latestBooking ? latestBooking._id : null,
           bookingNumber: latestBooking ? latestBooking.bookingNumber : null,
           serviceTitle: latestBooking ? latestBooking.serviceTitle : 'General Inquiry'
         };
       })
-    );
-
-    const cleanThreads = threads.filter(Boolean).sort((a, b) => new Date(b.lastMessageAt) - new Date(a.lastMessageAt));
+      .sort((a, b) => new Date(b.lastMessageAt) - new Date(a.lastMessageAt));
 
     res.status(200).json({
       success: true,
-      threads: cleanThreads
+      threads
     });
   } catch (error) {
     next(error);

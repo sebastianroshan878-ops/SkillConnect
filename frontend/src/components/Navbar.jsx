@@ -21,7 +21,7 @@ import LanguageSwitcher from './LanguageSwitcher';
 import { useLanguage } from '../context/LanguageContext';
 
 const Navbar = () => {
-  const { user, logout, isAuthenticated } = useAuth();
+  const { user, token, logout, isAuthenticated } = useAuth();
   const { t } = useLanguage();
   const navigate = useNavigate();
   const location = useLocation();
@@ -29,7 +29,47 @@ const Navbar = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notifications, setNotifications] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
   const dropdownRef = useRef(null);
+
+  // Fetch real notifications for signed-in user
+  useEffect(() => {
+    if (!isAuthenticated || !token) {
+      setNotifications([]);
+      setUnreadCount(0);
+      return;
+    }
+    const loadNotifications = () => {
+      if (document.visibilityState !== 'visible') return;
+      fetch('/api/notifications', {
+        headers: { Authorization: `Bearer ${token}` }
+      })
+        .then((res) => res.json())
+        .then((data) => {
+          if (data.success) {
+            setNotifications(data.notifications || []);
+            setUnreadCount(data.unreadCount || 0);
+          }
+        })
+        .catch(() => {});
+    };
+    loadNotifications();
+    const timer = setInterval(loadNotifications, 15000);
+    return () => clearInterval(timer);
+  }, [isAuthenticated, token]);
+
+  const handleMarkAllRead = async () => {
+    if (!token) return;
+    try {
+      await fetch('/api/notifications/read', {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      setUnreadCount(0);
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true, read: true })));
+    } catch (_) {}
+  };
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -138,37 +178,60 @@ const Navbar = () => {
             <LanguageSwitcher />
 
             {/* Notification Bell */}
-            <div className="relative">
-              <button
-                onClick={() => setNotificationsOpen(!notificationsOpen)}
-                className="w-9 h-9 rounded-full bg-[#13121F] text-slate-200 hover:bg-[#1A1829] border border-purple-500/20 flex items-center justify-center relative shadow-apple-sm transition hover:border-purple-500/40"
-                aria-label="Notifications"
-              >
-                <Bell className="w-4 h-4 text-slate-300" />
-                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-purple-500 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-[#0B0B0F] shadow-[0_0_8px_rgba(168,85,247,0.7)]">
-                  2
-                </span>
-              </button>
+            {isAuthenticated && (
+              <div className="relative">
+                <button
+                  onClick={() => setNotificationsOpen(!notificationsOpen)}
+                  className="w-9 h-9 rounded-full bg-[#13121F] text-slate-200 hover:bg-[#1A1829] border border-purple-500/20 flex items-center justify-center relative shadow-apple-sm transition hover:border-purple-500/40"
+                  aria-label="Notifications"
+                >
+                  <Bell className="w-4 h-4 text-slate-300" />
+                  {unreadCount > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-purple-500 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-[#0B0B0F] shadow-[0_0_8px_rgba(168,85,247,0.7)]">
+                      {unreadCount > 9 ? '9+' : unreadCount}
+                    </span>
+                  )}
+                </button>
 
-              {notificationsOpen && (
-                <div className="absolute right-0 mt-2 w-72 rounded-2xl bg-[#12111D] shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-purple-500/20 py-2.5 z-50 animate-in fade-in zoom-in-95">
-                  <div className="px-4 py-2 border-b border-purple-500/10 flex items-center justify-between">
-                    <span className="text-xs font-semibold text-white">Recent Updates</span>
-                    <span className="text-[10px] text-purple-400 font-medium">Mark all read</span>
-                  </div>
-                  <div className="p-3 text-xs space-y-2.5">
-                    <div className="p-2.5 rounded-xl bg-[#161524] border border-purple-500/15">
-                      <p className="font-semibold text-slate-200">Verified Providers Active</p>
-                      <p className="text-[11px] text-slate-400 mt-0.5">Top-rated electricians & plumbers available in Kannur.</p>
+                {notificationsOpen && (
+                  <div className="absolute right-0 mt-2 w-80 rounded-2xl bg-[#12111D] shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-purple-500/20 py-2.5 z-50 animate-in fade-in zoom-in-95">
+                    <div className="px-4 py-2 border-b border-purple-500/10 flex items-center justify-between">
+                      <span className="text-xs font-semibold text-white">Notifications</span>
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleMarkAllRead}
+                          className="text-[10px] text-purple-400 hover:text-purple-300 font-medium"
+                        >
+                          Mark all read
+                        </button>
+                      )}
                     </div>
-                    <div className="p-2.5 rounded-xl bg-[#161524] border border-purple-500/15">
-                      <p className="font-semibold text-slate-200">Security Guarantee</p>
-                      <p className="text-[11px] text-slate-400 mt-0.5">All services verified by SkillConnect Admin protocol.</p>
+                    <div className="p-3 text-xs space-y-2 max-h-72 overflow-y-auto">
+                      {notifications.length === 0 ? (
+                        <p className="text-[11px] text-slate-400 text-center py-4">No notifications yet.</p>
+                      ) : (
+                        notifications.slice(0, 6).map((n) => (
+                          <Link
+                            key={n._id}
+                            to={n.link || getDashboardLink()}
+                            onClick={() => setNotificationsOpen(false)}
+                            className={`block p-2.5 rounded-xl border transition ${
+                              n.isRead || n.read
+                                ? 'bg-[#161524]/60 border-purple-500/10 opacity-75'
+                                : 'bg-[#161524] border-purple-500/30'
+                            }`}
+                          >
+                            <p className="font-semibold text-slate-200">{n.title}</p>
+                            <p className="text-[11px] text-slate-400 mt-0.5 line-clamp-2">{n.message}</p>
+                          </Link>
+                        ))
+                      )}
                     </div>
                   </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
 
             {/* User Avatar / Profile or Auth Buttons */}
             {isAuthenticated ? (
@@ -262,12 +325,12 @@ const Navbar = () => {
               </Link>
             )}
 
-            {/* Prominent Primary CTA: Get Started -> */}
+            {/* Prominent Primary CTA: Dashboard / Get Started -> */}
             <Link
               to={isAuthenticated ? getDashboardLink() : '/select-role'}
               className="btn-purple-glow text-white text-xs font-semibold px-4.5 py-2 rounded-full active:scale-95 transition-all flex items-center gap-1.5"
             >
-              <span>{t('navGetStarted')}</span>
+              <span>{isAuthenticated ? t('navDashboard') : t('navGetStarted')}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>

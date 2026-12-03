@@ -41,7 +41,7 @@ const paymentSchema = new mongoose.Schema(
     },
     paymentMethod: {
       type: String,
-      enum: ['card', 'upi', 'netbanking', 'cash', 'gpay', 'DEMO_UPI', 'DEMO_CARD', 'DEMO_NETBANKING'],
+      enum: ['card', 'upi', 'netbanking', 'cash', 'gpay', 'DEMO_UPI', 'DEMO_GPAY', 'DEMO_CARD', 'DEMO_NETBANKING'],
       default: 'upi'
     },
     status: {

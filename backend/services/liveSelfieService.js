@@ -188,6 +188,16 @@ async function processLiveSelfie({
   const filePath = path.join(docsDir, safeFilename);
 
   fs.writeFileSync(filePath, imageBuffer);
+  const { persistFileToMongo } = require('../utils/fileStorageHelper');
+  await persistFileToMongo({
+    buffer: imageBuffer,
+    filename: safeFilename,
+    originalName: safeFilename,
+    mimeType: quality.imageType,
+    owner: userId,
+    category: 'live_selfie',
+    isPrivate: true
+  });
 
   // 3. Compute consistency signal
   const consistency = await compareFaceConsistency({

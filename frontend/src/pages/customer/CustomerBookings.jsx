@@ -5,6 +5,7 @@ import Modal from '../../components/Modal';
 import StatusBadge from '../../components/StatusBadge';
 import TrustBadges from '../../components/TrustBadges';
 import EmergencyAssistanceModal from '../../components/EmergencyAssistanceModal';
+import LiveTrackingMap from '../../components/LiveTrackingMap';
 import {
   CalendarCheck,
   Clock,
@@ -24,7 +25,9 @@ import {
   Sparkles,
   Smartphone,
   Landmark,
-  Copy
+  Copy,
+  MapPin,
+  Navigation
 } from 'lucide-react';
 
 const CustomerBookings = () => {
@@ -36,6 +39,10 @@ const CustomerBookings = () => {
   // Safety Modal
   const [safetyModalOpen, setSafetyModalOpen] = useState(false);
   const [safetyBooking, setSafetyBooking] = useState(null);
+
+  // Live Tracking Map Modal
+  const [trackingModalOpen, setTrackingModalOpen] = useState(false);
+  const [trackingBooking, setTrackingBooking] = useState(null);
 
   // Cancel Modal
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
@@ -158,8 +165,8 @@ const CustomerBookings = () => {
     }
   };
 
-  const fetchBookings = () => {
-    setLoading(true);
+  const fetchBookings = (silent = false) => {
+    if (!silent) setLoading(true);
     const url = `/api/customer/bookings${statusFilter !== 'all' ? `?status=${statusFilter}` : ''}`;
     fetch(url, { headers: { Authorization: `Bearer ${token}` } })
       .then((res) => res.json())
@@ -169,12 +176,29 @@ const CustomerBookings = () => {
         }
       })
       .catch((err) => console.error(err))
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!silent) setLoading(false);
+      });
   };
 
   useEffect(() => {
     fetchBookings();
   }, [statusFilter]);
+
+  // Real-time background booking status sync when active bookings exist & tab is visible
+  useEffect(() => {
+    const hasActive = bookings.some((b) =>
+      ['REQUESTED', 'ACCEPTED', 'PROVIDER_ON_THE_WAY', 'ARRIVED', 'OTP_VERIFIED', 'WORK_STARTED', 'WORK_COMPLETED', 'CUSTOMER_CONFIRMED', 'PAYMENT_PENDING', 'pending', 'accepted', 'in_progress'].includes(b.status)
+    );
+    if (!hasActive) return;
+
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchBookings(true);
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [bookings.length, statusFilter, token]);
 
   const handleCancelSubmit = async (e) => {
     e.preventDefault();
@@ -422,6 +446,20 @@ const CustomerBookings = () => {
 
                   {/* Actions for 13-State Lifecycle */}
                   <div className="flex md:flex-col items-end gap-2.5 flex-shrink-0">
+                    {['ACCEPTED', 'PROVIDER_ON_THE_WAY', 'ARRIVED', 'WORK_STARTED', 'accepted'].includes(b.status) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTrackingBooking(b);
+                          setTrackingModalOpen(true);
+                        }}
+                        className="px-3.5 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-md"
+                      >
+                        <Navigation className="w-3.5 h-3.5" />
+                        Track Provider Live
+                      </button>
+                    )}
+
                     {['ACCEPTED', 'PROVIDER_ON_THE_WAY', 'ARRIVED', 'OTP_VERIFIED', 'WORK_STARTED', 'in_progress'].includes(b.status) && (
                       <button
                         type="button"
@@ -628,6 +666,22 @@ const CustomerBookings = () => {
         onClose={() => setSafetyModalOpen(false)}
         booking={safetyBooking}
       />
+
+      {/* Uber-style Live GPS Location Tracking Map Modal */}
+      <Modal
+        isOpen={trackingModalOpen}
+        onClose={() => setTrackingModalOpen(false)}
+        title={`Live Provider Tracking • #${trackingBooking?.bookingNumber || ''}`}
+        maxWidth="max-w-2xl"
+      >
+        {trackingBooking && (
+          <LiveTrackingMap
+            bookingId={trackingBooking._id}
+            token={token}
+            initialBooking={trackingBooking}
+          />
+        )}
+      </Modal>
 
       {/* DEMO PAYMENT CHECKOUT MODAL (Cashfree / Easy Split Simulation) */}
       <Modal

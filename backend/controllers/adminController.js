@@ -17,6 +17,12 @@ const Report = require('../models/Report');
 const CommissionSetting = require('../models/CommissionSetting');
 const Settlement = require('../models/Settlement');
 const Refund = require('../models/Refund');
+const {
+  PENDING_STATUSES,
+  ACTIVE_STATUSES,
+  COMPLETED_STATUSES,
+  CANCELLED_STATUSES
+} = require('../utils/bookingStatus');
 const { generateSignedDocumentToken } = require('../utils/secureDocumentUtils');
 
 // In-memory or fallback settings
@@ -54,60 +60,69 @@ const logAdminAction = async (admin, action, details, targetId = '', targetType 
 // @access  Private (Admin only)
 exports.getAdminDashboardStats = async (req, res, next) => {
   try {
-    // 1. User counts
-    const totalRegisteredUsers = await User.countDocuments();
-    const totalCustomers = await User.countDocuments({ role: 'customer' });
-    const totalServiceProviders = await User.countDocuments({ role: 'provider' });
+    const [
+      totalRegisteredUsers,
+      totalCustomers,
+      totalServiceProviders,
+      verifiedProviders,
+      pendingProviderApprovals,
+      rejectedProviders,
+      totalBookings,
+      pendingBookings,
+      completedBookings,
+      cancelledBookings,
+      acceptedBookings,
+      paymentTransactions,
+      allSuccessfulPayments,
+      recentRegistrations,
+      recentBookings,
+      pendingVerifications,
+      categories,
+      bookingByCategoryAgg,
+      providerByCategoryAgg
+    ] = await Promise.all([
+      User.countDocuments(),
+      User.countDocuments({ role: 'customer' }),
+      User.countDocuments({ role: 'provider' }),
+      ProviderProfile.countDocuments({ verificationStatus: 'verified' }),
+      ProviderProfile.countDocuments({ verificationStatus: 'pending' }),
+      ProviderProfile.countDocuments({ verificationStatus: 'rejected' }),
+      Booking.countDocuments(),
+      Booking.countDocuments({ status: { $in: PENDING_STATUSES } }),
+      Booking.countDocuments({ status: { $in: COMPLETED_STATUSES } }),
+      Booking.countDocuments({ status: { $in: CANCELLED_STATUSES } }),
+      Booking.countDocuments({ status: { $in: ACTIVE_STATUSES } }),
+      Payment.countDocuments(),
+      Payment.find({ status: 'successful' }).select('amount platformFee').lean(),
+      User.find().sort({ createdAt: -1 }).limit(6).select('-password').lean(),
+      Booking.find()
+        .sort({ createdAt: -1 })
+        .limit(6)
+        .populate('customer', 'name email')
+        .populate('provider', 'name email')
+        .lean(),
+      ProviderProfile.find({ verificationStatus: 'pending' })
+        .sort({ createdAt: -1 })
+        .limit(6)
+        .populate('user', 'name email phone avatar address createdAt')
+        .lean(),
+      Category.find().select('name').lean(),
+      Booking.aggregate([{ $group: { _id: '$category', count: { $sum: 1 } } }]),
+      ProviderProfile.aggregate([{ $group: { _id: '$category', count: { $sum: 1 } } }])
+    ]);
 
-    // 2. Provider verification counts
-    const verifiedProviders = await ProviderProfile.countDocuments({ verificationStatus: 'verified' });
-    const pendingProviderApprovals = await ProviderProfile.countDocuments({ verificationStatus: 'pending' });
-    const rejectedProviders = await ProviderProfile.countDocuments({ verificationStatus: 'rejected' });
-
-    // 3. Booking counts
-    const totalBookings = await Booking.countDocuments();
-    const pendingBookings = await Booking.countDocuments({ status: 'pending' });
-    const completedBookings = await Booking.countDocuments({ status: 'completed' });
-    const cancelledBookings = await Booking.countDocuments({ status: 'cancelled' });
-    const acceptedBookings = await Booking.countDocuments({ status: { $in: ['accepted', 'in_progress'] } });
-
-    // 4. Payments & Revenue
-    const paymentTransactions = await Payment.countDocuments();
-    const allSuccessfulPayments = await Payment.find({ status: 'successful' });
     const totalVolume = allSuccessfulPayments.reduce((sum, p) => sum + (p.amount || 0), 0);
     const platformRevenue = allSuccessfulPayments.reduce((sum, p) => sum + (p.platformFee || 0), 0);
 
-    // 5. Recent items
-    const recentRegistrations = await User.find()
-      .sort({ createdAt: -1 })
-      .limit(6)
-      .select('-password');
+    const bookingCatMap = new Map(bookingByCategoryAgg.map((r) => [String(r._id), r.count]));
+    const providerCatMap = new Map(providerByCategoryAgg.map((r) => [String(r._id), r.count]));
 
-    const recentBookings = await Booking.find()
-      .sort({ createdAt: -1 })
-      .limit(6)
-      .populate('customer', 'name email')
-      .populate('provider', 'name email');
-
-    const pendingVerifications = await ProviderProfile.find({ verificationStatus: 'pending' })
-      .sort({ createdAt: -1 })
-      .limit(6)
-      .populate('user', 'name email phone avatar address createdAt');
-
-    // 6. Category Analytics
-    const categories = await Category.find();
-    const categoryStats = await Promise.all(
-      categories.map(async (cat) => {
-        const count = await Booking.countDocuments({ category: cat._id });
-        const providerCount = await ProviderProfile.countDocuments({ category: cat._id });
-        return {
-          id: cat._id,
-          name: cat.name,
-          bookingsCount: count,
-          providerCount
-        };
-      })
-    );
+    const categoryStats = categories.map((cat) => ({
+      id: cat._id,
+      name: cat.name,
+      bookingsCount: bookingCatMap.get(String(cat._id)) || 0,
+      providerCount: providerCatMap.get(String(cat._id)) || 0
+    }));
 
     // 7. Real Monthly Registration & Booking Trend (Grouped from MongoDB)
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

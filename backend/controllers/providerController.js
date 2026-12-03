@@ -24,6 +24,15 @@ const {
   verifySignedDocumentToken
 } = require('../utils/secureDocumentUtils');
 const uploadMiddleware = require('../middleware/uploadMiddleware');
+const { persistFileToMongo, getFileBuffer } = require('../utils/fileStorageHelper');
+const { haversineDistance } = require('../utils/geoUtils');
+const {
+  PENDING_STATUSES,
+  ACTIVE_STATUSES,
+  COMPLETED_STATUSES,
+  PRE_OTP_STATUSES,
+  buildBookingStatusQuery
+} = require('../utils/bookingStatus');
 const {
   getKycConfigurationStatus,
   verifyIdentityDocument,
@@ -41,41 +50,43 @@ exports.getProviderDashboardStats = async (req, res, next) => {
 
     const profile = await ProviderProfile.findOne({ user: providerId }).populate('category');
 
-    // Counts from Booking collection
+    // Counts from Booking collection (canonical + legacy statuses)
     const totalJobs = await Booking.countDocuments({ provider: providerId });
     const pendingRequests = await Booking.countDocuments({
       provider: providerId,
-      status: 'pending'
+      status: { $in: PENDING_STATUSES }
     });
     const acceptedJobs = await Booking.countDocuments({
       provider: providerId,
-      status: { $in: ['accepted', 'in_progress'] }
+      status: { $in: ACTIVE_STATUSES }
     });
     const completedJobs = await Booking.countDocuments({
       provider: providerId,
-      status: 'completed'
+      status: { $in: COMPLETED_STATUSES }
     });
 
-    // Calculate total earnings from completed bookings
+    // Calculate total earnings from completed/settled bookings
     const completedList = await Booking.find({
       provider: providerId,
-      status: 'completed'
-    });
-    const totalEarnings = completedList.reduce((acc, curr) => acc + (curr.totalAmount || 0), 0);
+      status: { $in: COMPLETED_STATUSES }
+    }).lean();
+    const totalEarnings = completedList.reduce((acc, curr) => acc + (curr.providerAmount || curr.totalAmount || 0), 0);
 
     // Calculate average rating
-    const reviews = await Review.find({ provider: providerId, moderationStatus: 'approved' });
+    const reviews = await Review.find({ provider: providerId, moderationStatus: 'approved' }).lean();
     const averageRating =
       reviews.length > 0
         ? Number((reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length).toFixed(1))
         : 0;
 
-    // Recent requests
+    // Recent requests (strip arrival OTP so provider must obtain it directly from customer)
     const recentRequests = await Booking.find({ provider: providerId })
+      .select('-serviceOtp -startOtp.plainCode')
       .sort({ createdAt: -1 })
-      .limit(5)
+      .limit(8)
       .populate('customer', 'name email phone avatar address')
-      .populate('service', 'title price priceUnit');
+      .populate('service', 'title price priceUnit')
+      .lean();
 
     res.status(200).json({
       success: true,
@@ -304,12 +315,9 @@ exports.getProviderBookings = async (req, res, next) => {
     const { status } = req.query;
     let query = { provider: req.user._id };
 
-    if (status && status !== 'all') {
-      if (status === 'active') {
-        query.status = { $in: ['accepted', 'in_progress'] };
-      } else {
-        query.status = status;
-      }
+    const statusCondition = buildBookingStatusQuery(status);
+    if (statusCondition) {
+      query.status = statusCondition;
     }
 
     const bookings = await Booking.find(query)
@@ -317,7 +325,8 @@ exports.getProviderBookings = async (req, res, next) => {
       .populate('customer', 'name email phone avatar address')
       .populate('service', 'title price priceUnit durationHours')
       .populate('category', 'name icon')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .lean();
 
     res.status(200).json({
       success: true,
@@ -393,11 +402,30 @@ exports.updateBookingStatus = async (req, res, next) => {
       : status === 'cancelled' ? 'CANCELLED'
       : status;
 
+    // Enforce Uber-style OTP security gate: Provider CANNOT start or complete work without verified arrival OTP
+    if (['WORK_STARTED', 'WORK_COMPLETED', 'COMPLETED'].includes(normalizedStatus) && !booking.isServiceOtpVerified) {
+      return res.status(400).json({
+        success: false,
+        requiresOtpVerification: true,
+        message: 'OTP verification required! Enter the customer\'s 6-digit arrival verification code before starting or completing work.'
+      });
+    }
+
     booking.status = normalizedStatus;
 
     if (normalizedStatus === 'ACCEPTED') {
       if (!booking.serviceOtp) {
         booking.serviceOtp = String(Math.floor(100000 + Math.random() * 900000));
+      }
+      if (!booking.startOtp || !booking.startOtp.plainCode) {
+        booking.startOtp = {
+          plainCode: booking.serviceOtp,
+          codeHash: booking.serviceOtp,
+          attempts: 0,
+          maxAttempts: 5,
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+          isVerified: false
+        };
       }
       booking.statusHistory.push({
         status: 'ACCEPTED',
@@ -406,10 +434,28 @@ exports.updateBookingStatus = async (req, res, next) => {
         timestamp: new Date()
       });
     } else if (normalizedStatus === 'PROVIDER_ON_THE_WAY') {
+      const hasValidLatLng = latitude !== undefined && longitude !== undefined && !isNaN(Number(latitude)) && !isNaN(Number(longitude));
+      const profileCoords = profile?.serviceLocation?.location?.coordinates;
+      const lat = hasValidLatLng
+        ? Number(latitude)
+        : (booking.providerLocation?.latitude ?? (profileCoords?.length === 2 ? profileCoords[1] : null));
+      const lng = hasValidLatLng
+        ? Number(longitude)
+        : (booking.providerLocation?.longitude ?? (profileCoords?.length === 2 ? profileCoords[0] : null));
+
+      let calculatedEta = Number(etaMinutes) || null;
+      const custCoords = booking.routeDetails?.pickupCoords;
+      if (!calculatedEta && lat && lng && custCoords?.length === 2) {
+        const distKm = haversineDistance(lat, lng, custCoords[1], custCoords[0]);
+        if (distKm !== null) {
+          calculatedEta = Math.max(1, Math.round((distKm / 28) * 60));
+        }
+      }
+
       booking.providerLocation = {
-        latitude: Number(latitude) || booking.providerLocation?.latitude || 11.9920,
-        longitude: Number(longitude) || booking.providerLocation?.longitude || 75.6150,
-        etaMinutes: Number(etaMinutes) || 15,
+        latitude: lat,
+        longitude: lng,
+        etaMinutes: calculatedEta || 0,
         heading: 0,
         isTrackingActive: true,
         lastUpdated: new Date()
@@ -417,7 +463,9 @@ exports.updateBookingStatus = async (req, res, next) => {
       booking.statusHistory.push({
         status: 'PROVIDER_ON_THE_WAY',
         changedBy: req.user._id,
-        note: `Provider is on the way. ETA: ~${booking.providerLocation.etaMinutes} mins. GPS tracking active.`,
+        note: calculatedEta
+          ? `Provider is on the way. Live GPS active (ETA: ~${calculatedEta} mins).`
+          : 'Provider is on the way. Live GPS tracking activated.',
         timestamp: new Date()
       });
     } else if (normalizedStatus === 'ARRIVED') {
@@ -430,6 +478,7 @@ exports.updateBookingStatus = async (req, res, next) => {
         timestamp: new Date()
       });
     } else if (normalizedStatus === 'WORK_STARTED') {
+      booking.providerLocation.isTrackingActive = false;
       booking.statusHistory.push({
         status: 'WORK_STARTED',
         changedBy: req.user._id,
@@ -498,25 +547,62 @@ exports.updateBookingStatus = async (req, res, next) => {
   }
 };
 
-// @desc    Update live provider GPS location & ETA
+// @desc    Update live provider GPS location & calculate real Haversine ETA
 // @route   PUT /api/provider/bookings/:id/location
 // @access  Private (Provider)
 exports.updateProviderLocation = async (req, res, next) => {
   try {
     const { latitude, longitude, etaMinutes, heading } = req.body;
+    const lat = Number(latitude);
+    const lng = Number(longitude);
+
+    if (latitude === undefined || longitude === undefined || isNaN(lat) || isNaN(lng)) {
+      return res.status(400).json({ success: false, message: 'Valid latitude and longitude are required.' });
+    }
+
     const booking = await Booking.findOne({
       _id: req.params.id,
       provider: req.user._id
-    });
+    }).populate('customer', 'address location');
 
     if (!booking) {
       return res.status(404).json({ success: false, message: 'Booking not found.' });
     }
 
+    if (['COMPLETED', 'CANCELLED', 'REJECTED', 'WORK_COMPLETED'].includes(booking.status)) {
+      booking.providerLocation.isTrackingActive = false;
+      await booking.save();
+      return res.status(200).json({
+        success: true,
+        message: 'Tracking automatically stopped as booking is finished.',
+        providerLocation: booking.providerLocation
+      });
+    }
+
+    // Calculate real distance and ETA using Haversine formula against customer coordinates
+    let customerCoords = null;
+    if (booking.routeDetails?.pickupCoords?.length === 2) {
+      customerCoords = booking.routeDetails.pickupCoords;
+    } else if (booking.customer?.location?.coordinates?.length === 2) {
+      customerCoords = booking.customer.location.coordinates;
+    } else if (booking.customer?.address?.location?.coordinates?.length === 2) {
+      customerCoords = booking.customer.address.location.coordinates;
+    }
+
+    let distanceKm = null;
+    let computedEta = etaMinutes !== undefined && !isNaN(Number(etaMinutes)) ? Number(etaMinutes) : null;
+    if (customerCoords && customerCoords.length === 2 && (customerCoords[0] !== 0 || customerCoords[1] !== 0)) {
+      distanceKm = haversineDistance(lat, lng, customerCoords[1], customerCoords[0]);
+      if (distanceKm !== null && computedEta === null) {
+        // Real travel estimate at ~28 km/h average urban speed
+        computedEta = distanceKm <= 0.1 ? 0 : Math.max(1, Math.round((distanceKm / 28) * 60));
+      }
+    }
+
     booking.providerLocation = {
-      latitude: Number(latitude) || booking.providerLocation?.latitude || 11.9920,
-      longitude: Number(longitude) || booking.providerLocation?.longitude || 75.6150,
-      etaMinutes: Number(etaMinutes) !== undefined ? Number(etaMinutes) : booking.providerLocation?.etaMinutes || 10,
+      latitude: lat,
+      longitude: lng,
+      etaMinutes: computedEta !== null ? computedEta : (booking.providerLocation?.etaMinutes || 0),
       heading: Number(heading) || 0,
       isTrackingActive: true,
       lastUpdated: new Date()
@@ -527,6 +613,7 @@ exports.updateProviderLocation = async (req, res, next) => {
     res.status(200).json({
       success: true,
       message: 'Provider location updated.',
+      distanceKm,
       providerLocation: booking.providerLocation
     });
   } catch (error) {
@@ -691,6 +778,9 @@ exports.addPortfolioItem = async (req, res, next) => {
   try {
     const { title, description, projectDate, clientName, type } = req.body;
     const fileUrl = req.file ? `/uploads/${req.file.filename}` : (req.body.url || req.body.imageUrl);
+    if (req.file) {
+      await persistFileToMongo({ file: req.file, owner: req.user._id, category: 'portfolio', isPrivate: false });
+    }
 
     if (!fileUrl) {
       return res.status(400).json({
@@ -804,10 +894,11 @@ exports.uploadResume = async (req, res, next) => {
     const rUrl = `/uploads/${req.file.filename}`;
     const baseUploadsDir = uploadMiddleware.uploadsDir || path.join(__dirname, '..', 'uploads');
     const filePath = req.file.path || path.join(baseUploadsDir, req.file.filename);
+    let fileBuf = null;
     let fHash = '';
     try {
       if (fs.existsSync(filePath)) {
-        const fileBuf = fs.readFileSync(filePath);
+        fileBuf = fs.readFileSync(filePath);
         fHash = crypto.createHash('sha256').update(fileBuf).digest('hex');
       } else {
         fHash = crypto.createHash('sha256').update(req.file.filename).digest('hex');
@@ -815,6 +906,14 @@ exports.uploadResume = async (req, res, next) => {
     } catch (e) {
       fHash = crypto.createHash('sha256').update(req.file.filename).digest('hex');
     }
+
+    await persistFileToMongo({
+      file: req.file,
+      buffer: fileBuf,
+      owner: req.user._id,
+      category: 'resume',
+      isPrivate: true
+    });
 
     const resumeDoc = await Document.create({
       owner: req.user._id,
@@ -826,6 +925,7 @@ exports.uploadResume = async (req, res, next) => {
       mimeType: req.file.mimetype || 'application/pdf',
       fileSize: req.file.size || 1024,
       fileHash: fHash,
+      ...(fileBuf ? { fileData: fileBuf } : {}),
       magicBytesValidated: true,
       isPrivate: true,
       status: 'pending_review'
@@ -860,15 +960,35 @@ exports.uploadResume = async (req, res, next) => {
 exports.downloadResume = async (req, res, next) => {
   try {
     const profile = await ProviderProfile.findOne({ user: req.user._id });
-    if (!profile || !profile.resumeDocument || !profile.resumeDocument.filename) {
+    if (!profile || (!profile.resumeDocument?.filename && !profile.resume)) {
       return res.status(404).json({ success: false, message: 'No resume found for this profile.' });
     }
+    const filename = profile.resumeDocument?.filename;
     const baseUploadsDir = uploadMiddleware.uploadsDir || path.join(__dirname, '..', 'uploads');
-    const filePath = path.join(baseUploadsDir, profile.resumeDocument.filename);
-    if (!fs.existsSync(filePath)) {
-      return res.status(404).json({ success: false, message: 'Resume file not found on server.' });
+    const filePath = filename ? path.join(baseUploadsDir, filename) : '';
+    if (filePath && fs.existsSync(filePath)) {
+      return res.download(filePath, profile.resumeDocument.originalName || 'resume.pdf');
     }
-    res.download(filePath, profile.resumeDocument.originalName || 'resume.pdf');
+
+    // Fallback to Document.fileData or MongoDB StoredFile
+    if (profile.resume) {
+      const docWithData = await Document.findById(profile.resume).select('+fileData');
+      if (docWithData && docWithData.fileData) {
+        res.setHeader('Content-Type', docWithData.mimeType || 'application/pdf');
+        res.setHeader('Content-Disposition', `attachment; filename="${docWithData.originalFilename || 'resume.pdf'}"`);
+        return res.send(docWithData.fileData);
+      }
+    }
+    const stored = await getFileBuffer(filename, [
+      filename ? path.join(__dirname, '..', 'uploads', filename) : ''
+    ]);
+    if (stored && stored.buffer) {
+      res.setHeader('Content-Type', stored.mimeType || 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${profile.resumeDocument?.originalName || 'resume.pdf'}"`);
+      return res.send(stored.buffer);
+    }
+
+    return res.status(404).json({ success: false, message: 'Resume file not found in storage.' });
   } catch (error) {
     next(error);
   }
@@ -920,9 +1040,11 @@ exports.uploadGovernmentId = async (req, res, next) => {
     if (req.files) {
       if (req.files.front && req.files.front[0]) {
         frontUrl = `/uploads/${req.files.front[0].filename}`;
+        await persistFileToMongo({ file: req.files.front[0], owner: req.user._id, category: 'govt_id', isPrivate: true });
       }
       if (req.files.back && req.files.back[0]) {
         backUrl = `/uploads/${req.files.back[0].filename}`;
+        await persistFileToMongo({ file: req.files.back[0], owner: req.user._id, category: 'govt_id', isPrivate: true });
       }
     }
 
@@ -1022,6 +1144,9 @@ exports.uploadVerificationDoc = async (req, res, next) => {
   try {
     const { documentType, documentName } = req.body;
     const documentUrl = req.file ? `/uploads/${req.file.filename}` : '';
+    if (req.file) {
+      await persistFileToMongo({ file: req.file, owner: req.user._id, category: documentType || 'verification', isPrivate: true });
+    }
 
     if (!documentUrl) {
       return res.status(400).json({
@@ -1227,6 +1352,20 @@ exports.verifyServiceOtp = async (req, res, next) => {
 
     if (booking.isServiceOtpVerified || booking.status === 'WORK_STARTED' || booking.status === 'OTP_VERIFIED') {
       return res.status(400).json({ success: false, message: 'Customer arrival code is already verified for this booking.' });
+    }
+
+    if (!PRE_OTP_STATUSES.includes(booking.status)) {
+      return res.status(400).json({
+        success: false,
+        message: `OTP cannot be verified while booking is in '${booking.status}' status. Accept the booking first.`
+      });
+    }
+
+    if (booking.startOtp?.expiresAt && new Date(booking.startOtp.expiresAt) < new Date()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Verification OTP has expired. Please contact support or recreate the booking.'
+      });
     }
 
     // Initialize attempts tracking
@@ -1608,6 +1747,16 @@ exports.uploadProviderResume = async (req, res, next) => {
 
     fs.writeFileSync(destinationPath, fileBuffer);
 
+    await persistFileToMongo({
+      buffer: fileBuffer,
+      filename: safeFilename,
+      originalName: originalFilename,
+      mimeType,
+      owner: req.user._id,
+      category: 'resume',
+      isPrivate: true
+    });
+
     // Create or update Document record
     const document = await Document.create({
       owner: req.user._id,
@@ -1619,6 +1768,7 @@ exports.uploadProviderResume = async (req, res, next) => {
       mimeType,
       fileSize: fileBuffer.length,
       fileHash,
+      fileData: fileBuffer,
       magicBytesValidated: true,
       isPrivate: true,
       status: analysis.status === 'resume_verified' ? 'verified' : 'under_manual_review',
@@ -2018,14 +2168,20 @@ exports.getProviderSelfiePreview = async (req, res, next) => {
 
     const docsDir = ensureSecureDocsDir ? ensureSecureDocsDir() : SECURE_DOCS_DIR;
     const filePath = path.join(docsDir, profile.liveSelfieVerification.storageFilename);
-    if (!fs.existsSync(filePath)) {
-      return res.status(404).json({ success: false, message: 'Selfie file not found in secure storage.' });
-    }
-
     res.setHeader('Content-Type', 'image/jpeg');
     res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
-    const readStream = fs.createReadStream(filePath);
-    readStream.pipe(res);
+
+    if (fs.existsSync(filePath)) {
+      const readStream = fs.createReadStream(filePath);
+      return readStream.pipe(res);
+    }
+
+    const stored = await getFileBuffer(profile.liveSelfieVerification.storageFilename, []);
+    if (stored && stored.buffer) {
+      return res.send(stored.buffer);
+    }
+
+    return res.status(404).json({ success: false, message: 'Selfie file not found in secure storage.' });
   } catch (error) {
     next(error);
   }
